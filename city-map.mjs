@@ -1,4 +1,5 @@
 import { SIZE, serviceCoverage } from './simulation.mjs'
+import { RESOURCES } from './scenarios.mjs'
 
 const HALF_WIDTH = 23
 const HALF_HEIGHT = 11.5
@@ -7,6 +8,52 @@ const MAP_HEIGHT = SIZE * HALF_HEIGHT * 2
 
 const GRASS = ['#a9bd91', '#adbf96', '#a6ba8d', '#b1c39b', '#a4b88b', '#b4c69c']
 const WATER = ['#6da9aa', '#72acad', '#70abad', '#75b0af', '#6da6a6', '#76adae']
+const LANDSCAPES = {
+  harbor: {
+    grass: ['#abc197', '#a7bc93', '#a3b894', '#b2c69d'],
+    water: ['#6ca2a9', '#68a0a7', '#70a8ad', '#6c9fab'],
+    sky: ['#e7ede5', '#dde9e2'],
+  },
+  mining: {
+    grass: ['#b1b18e', '#b8b99a', '#adad8e', '#b5b494'],
+    water: ['#799fa1', '#79a3a3', '#82abaa'],
+    sky: ['#eeeae0', '#e9e5d7'],
+  },
+  tourism: {
+    grass: ['#afc39a', '#b7c5a0', '#b5c7a1', '#aec49b'],
+    water: ['#72adae', '#77b4b4', '#77b0b1', '#7db9b8'],
+    sky: ['#f1eee3', '#e7edda'],
+  },
+  farmland: {
+    grass: ['#b1c48e', '#b9c991', '#aebe89', '#b6c99a'],
+    water: ['#7ca7a2', '#78a59f', '#7eaaa5'],
+    sky: ['#f0efdf', '#e6ead3'],
+  },
+  lake: {
+    grass: ['#9db596', '#a4be9d', '#a9c1a4', '#9eb89e'],
+    water: ['#70a3b2', '#75a8b7', '#75a7b2', '#719fab'],
+    sky: ['#e7eeee', '#dce9e6'],
+  },
+  logistics: {
+    grass: ['#aab8a0', '#a9b69d', '#b1bca6', '#a5b39b'],
+    water: ['#77a5a8', '#7ba4a8', '#78a9aa'],
+    sky: ['#e8ebe7', '#dfe6de'],
+  },
+  heritage: {
+    grass: ['#b1be92', '#afb992', '#b8c49f', '#aebe94'],
+    water: ['#77a9a6', '#7faba8', '#79afa9'],
+    sky: ['#eeeade', '#e7e9d9'],
+  },
+}
+const RESOURCE_BORDERS = {
+  harbor: '#2e6872', ore: '#665175', scenic: '#90611d', fertile: '#667236',
+  freshwater: '#3a6b86', junction: '#7e552e', heritage: '#8b5144',
+}
+const ROCKS = {
+  rock: ['#b3ac91', '#858978', '#9e9b83'],
+  ridge: ['#b9af96', '#8e8d7d', '#aa9e86'],
+  ore: ['#b7a18a', '#7f766d', '#978573'],
+}
 const ZONE_COLORS = {
   residential: '#49a278', commercial: '#428eae', industrial: '#c08841',
   park: '#779b4d', civicpark: '#779b4d', cityhall: '#eee2b4',
@@ -184,12 +231,12 @@ function road(ctx, city, x, y, isBridge) {
   }
 }
 
-function drawWater(ctx, city, x, y) {
+function drawWater(ctx, city, x, y, saltwater) {
   const isWater = (col, row) => {
     const tile = col >= 0 && col < SIZE && row >= 0 && row < SIZE ? city.tiles[row * SIZE + col] : null
     return !tile || tile.type === 'water' || tile.terrain === 'water'
   }
-  const shore = '#bad1b1'
+  const shore = saltwater ? '#c7d6b4' : '#bad1b1'
   if (!isWater(x - 1, y)) line(ctx, .025, 0, .025, 1, shore, 2)
   if (!isWater(x + 1, y)) line(ctx, .975, 0, .975, 1, shore, 2)
   if (!isWater(x, y - 1)) line(ctx, 0, .025, 1, .025, shore, 2)
@@ -197,6 +244,7 @@ function drawWater(ctx, city, x, y) {
   const ripple = hash(x, y, 5)
   if (ripple < .64) line(ctx, .09 + ripple, .24, .28 + ripple, .24, '#c4e0d47d', .65)
   if (ripple > .24) line(ctx, .42, .62, .77, .62, '#c4e0d479', .65)
+  if (saltwater && ripple >= .44 && ripple <= .7) line(ctx, .24, .75, .48, .75, '#e0ead673', .7)
 }
 
 function garden(ctx, x, y, civic) {
@@ -330,8 +378,53 @@ function publicBuilding(ctx, type, hits) {
   }
 }
 
-function landFeatures(ctx, x, y) {
+function peak(ctx, x, y, width, height, palette, offset) {
+  const shape = [
+    project(x, y + width * .28), project(x + width * .53, y, height * .14),
+    project(x + width, y + width * .18), project(x + width * .9, y + width * .77),
+    project(x + width * .38, y + width), project(x + width * offset, y + width * .48, height),
+  ]
+  polygon(ctx, [shape[0], shape[1], shape[5], shape[4]], palette[0])
+  polygon(ctx, [shape[1], shape[2], shape[3], shape[5]], palette[1])
+  polygon(ctx, [shape[3], shape[4], shape[5]], palette[2])
+}
+
+function field(ctx, x, y, seed, worked = false) {
+  const earth = worked ? '#998868' : '#c2b17b'
+  flat(ctx, x, y, .77, .74, earth, 0, '#c8c391')
+  for (let i = 0; i < 5; i++) {
+    const rowColor = pick(worked
+      ? ['#65864e', '#799158', '#819951', '#91a15d']
+      : ['#a1a568', '#b0ad73', '#9ea56d'], (seed + i * .21) % 1)
+    flat(ctx, x + .067 + i * .135, y + .05, .08, .64, rowColor, .4)
+  }
+}
+
+function landFeatures(ctx, tile, x, y) {
   const seed = hash(x, y, 3)
+  if (tile.landscape === 'rock') {
+    flat(ctx, .035, .025, .94, .95, '#a6a38abd')
+    peak(ctx, .05, .02, .88, 13 + seed * 17, seed > .5 ? ROCKS.rock : ROCKS.ridge, .28 + seed * .36)
+    if (seed < .77) peak(ctx, .48, .54, .43, 5 + seed * 6, ROCKS.ridge, .35)
+    return
+  }
+  if (tile.landscape === 'field') {
+    field(ctx, .11, .13, seed)
+    return
+  }
+  if (tile.landscape === 'beach') {
+    flat(ctx, .05, .05, .9, .9, '#d7ca9e')
+    dot(ctx, .4 + seed * .31, .55, 3.3, 1, '#b8b9927a')
+    if (seed < .28) tree(ctx, .75, .72, .6, .62)
+    return
+  }
+  if (tile.landscape === 'woods') {
+    flat(ctx, .04, .04, .92, .92, '#8da8846e')
+    tree(ctx, .24, .21, seed, .92)
+    tree(ctx, .7, .41, hash(x, y, 12), .87)
+    tree(ctx, .39, .76, hash(x, y, 23), 1.06)
+    return
+  }
   if (seed < .29) {
     tree(ctx, .32 + seed, .27 + seed * 1.12, hash(x, y, 17), .54 + seed)
     if (seed < .145) tree(ctx, .69, .63, hash(x, y, 27), .62)
@@ -340,7 +433,124 @@ function landFeatures(ctx, x, y) {
   }
 }
 
-function assetAt(ctx, tile, x, y, hits) {
+function port(ctx, city, x, y, developed, hits) {
+  flat(ctx, .07, .07, .86, .86, '#b9b8a0', 0, '#d1ccb2')
+  const water = (xx, yy) => xx >= 0 && yy >= 0 && xx < SIZE && yy < SIZE
+    && city.tiles[yy * SIZE + xx]?.terrain === 'water'
+  const east = water(x + 1, y)
+  const west = water(x - 1, y)
+  const north = water(x, y - 1)
+  const south = water(x, y + 1)
+  if (east || west) box(ctx, east ? .8 : -.22, .39, .42, .23, 0, 2.4, WALLS.sand, hits)
+  if (north || south) box(ctx, .38, north ? -.22 : .8, .24, .42, 0, 2.4, WALLS.sand, hits)
+  box(ctx, .23, .28, .53, .42, 0, developed ? 8.5 : 3.4, developed ? WALLS.blue : WALLS.sand, hits)
+  if (!developed) return
+  const containers = [['#aa7d68', '#8a6655', '#9c705c'], ['#73978a', '#557971', '#69877b']]
+  box(ctx, .17, .63, .25, .15, 0, 4.8, containers[0], hits)
+  box(ctx, .17, .79, .25, .13, 0, 4.8, containers[1], hits)
+  box(ctx, .57, .36, .08, .08, 8.5, 12, WALLS.sand, hits)
+  box(ctx, .54, .35, .35, .09, 19, 2.8, WALLS.sand, hits)
+}
+
+function mine(ctx, developed, hits) {
+  flat(ctx, .04, .04, .91, .92, '#ab9982')
+  peak(ctx, .08, .05, developed ? .61 : .83, developed ? 20 : 25, ROCKS.ore, .39)
+  if (!developed) {
+    peak(ctx, .46, .53, .41, 7, ROCKS.ridge, .51)
+    return
+  }
+  box(ctx, .29, .49, .48, .28, 0, 9.7, WALLS.sand, hits)
+  box(ctx, .31, .47, .45, .33, 8.9, 2.9, ROOFS.grey, hits)
+  box(ctx, .42, .76, .21, .04, 0, 5.8, ['#756f5b', '#665e54', '#584e49'], hits)
+  line(ctx, .45, .79, .45, 1, '#645f55', .8)
+  line(ctx, .57, .79, .57, 1, '#645f55', .8)
+}
+
+function resort(ctx, developed, hits) {
+  flat(ctx, .08, .08, .84, .84, '#d6c89d')
+  tree(ctx, .28, .28, .38, .97)
+  tree(ctx, .72, .63, .57, .74)
+  if (developed) {
+    house(ctx, .27, .22, .48, .4, 14, WALLS.chalk, ROOFS.clay, hits)
+    flat(ctx, .31, .68, .32, .16, '#faf1d4', 1.6)
+    return
+  }
+  box(ctx, .35, .34, .38, .32, 0, 2.1, WALLS.sand, hits)
+  const [px, py] = project(.61, .59, 2.2)
+  ctx.fillStyle = '#647967'
+  ctx.fillRect(px, py - 10, 1.1, 10)
+  polygon(ctx, [[px, py - 10], [px + 8, py - 8], [px, py - 5]], '#b57862')
+}
+
+function waterworks(ctx, developed, hits) {
+  flat(ctx, .11, .11, .78, .78, '#9eaf93', 0, '#c5c6a2')
+  dot(ctx, .44, .45, 10.8, 5.4, '#d0d0b1')
+  dot(ctx, .44, .45, 8.1, 3.75, '#78a7ae', .3)
+  if (!developed) return
+  const tank = ['#b8d2ce', '#708f93', '#88a8a9']
+  box(ctx, .19, .22, .39, .34, 0, 13.6, tank, hits)
+  box(ctx, .16, .19, .45, .4, 12.4, 2.7, WALLS.blue, hits)
+  box(ctx, .59, .51, .24, .25, 0, 6.2, WALLS.chalk, hits)
+}
+
+function terminal(ctx, developed, hits) {
+  flat(ctx, .035, .035, .93, .93, '#a6aca0')
+  for (const x of [.22, .44, .66]) line(ctx, x, .45, x, .87, '#e7d9a7', .8)
+  if (!developed) {
+    flat(ctx, .32, .33, .37, .36, '#737f77')
+    line(ctx, .41, .51, .62, .51, '#ded1a7', .8)
+    return
+  }
+  box(ctx, .17, .12, .7, .43, 0, 12, WALLS.stone, hits)
+  box(ctx, .14, .1, .75, .48, 10, 3.8, ROOFS.grey, hits)
+  box(ctx, .46, .61, .19, .27, 0, 4.8, WALLS.blue, hits)
+  box(ctx, .45, .86, .2, .09, 0, 3.7, WALLS.chalk, hits)
+}
+
+function shrine(ctx, developed, hits) {
+  flat(ctx, .06, .06, .88, .88, '#c3be9e')
+  tree(ctx, .21, .25, .27, .95)
+  tree(ctx, .78, .4, .58, .9)
+  if (developed) house(ctx, .27, .14, .44, .39, 12, WALLS.chalk, ROOFS.green, hits)
+  const vermilion = ['#b87d66', '#8c5246', '#a36a55']
+  box(ctx, .33, .69, .075, .075, 0, 9.8, vermilion, hits)
+  box(ctx, .63, .69, .075, .075, 0, 9.8, vermilion, hits)
+  box(ctx, .27, .67, .5, .119, 9.5, 2.2, vermilion, hits)
+}
+
+function resourceAsset(ctx, city, tile, x, y, hits) {
+  const developed = tile.type === 'resource'
+  switch (tile.resource) {
+    case 'harbor':
+      port(ctx, city, x, y, developed, hits)
+      break
+    case 'ore':
+      mine(ctx, developed, hits)
+      break
+    case 'scenic':
+      resort(ctx, developed, hits)
+      break
+    case 'fertile':
+      field(ctx, .105, .125, hash(x, y, 7), developed)
+      if (developed) house(ctx, .57, .12, .27, .26, 8, WALLS.sand, ROOFS.clay, hits)
+      break
+    case 'freshwater':
+      waterworks(ctx, developed, hits)
+      break
+    case 'junction':
+      terminal(ctx, developed, hits)
+      break
+    case 'heritage':
+      shrine(ctx, developed, hits)
+      break
+  }
+}
+
+function assetAt(ctx, city, tile, x, y, hits) {
+  if (tile.resource && (tile.type === 'grass' || tile.type === 'resource')) {
+    resourceAsset(ctx, city, tile, x, y, hits)
+    return
+  }
   const seed = hash(x, y, 4)
   const level = Math.max(1, tile.level)
   if (tile.type === 'residential') residential(ctx, seed, level, hits)
@@ -350,7 +560,7 @@ function assetAt(ctx, tile, x, y, hits) {
   if (tile.type === 'cityhall' || tile.type === 'clinic' || tile.type === 'transit' || tile.type === 'resilience') {
     publicBuilding(ctx, tile.type, hits)
   }
-  if (tile.type === 'grass') landFeatures(ctx, x, y)
+  if (tile.type === 'grass') landFeatures(ctx, tile, x, y)
 }
 
 function drawConstruction(ctx) {
@@ -385,10 +595,123 @@ function hallLabel(ctx, x, y, scale) {
   ctx.restore()
 }
 
-function paintBase(ctx, width, height) {
+function resourceSymbol(ctx, resource) {
+  const trace = (...points) => {
+    ctx.moveTo(...points[0])
+    for (const p of points.slice(1)) ctx.lineTo(...p)
+  }
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  ctx.strokeStyle = '#faf3df'
+  ctx.lineWidth = 1.35
+  ctx.beginPath()
+  switch (resource) {
+    case 'harbor':
+      ctx.arc(0, -4, 1.3, 0, 2 * Math.PI)
+      trace([0, -2.5], [0, 4.2])
+      trace([-2.7, -.5], [2.7, -.5])
+      trace([-4.5, 1], [-3, 3.4], [0, 4.2], [3, 3.4], [4.5, 1])
+      break
+    case 'ore':
+      trace([-3.5, 4.2], [2, -2.2])
+      trace([-3, -2], [-1, -3.8], [2, -3], [4.5, -.4])
+      break
+    case 'scenic':
+      trace([-5, 3.6], [-1.9, -2.9], [.65, 1], [2.3, -1.6], [5, 3.6], [-5, 3.6])
+      trace([3.4, -4.5], [3.4, -4.2])
+      break
+    case 'fertile':
+      ctx.ellipse(.8, -.65, 4.5, 2.6, -.66, 0, Math.PI * 2)
+      trace([-4.3, 3.6], [2, -1.9])
+      break
+    case 'freshwater':
+      trace([0, -5], [-3.55, .35])
+      ctx.quadraticCurveTo(-4.8, 4, 0, 4.45)
+      ctx.quadraticCurveTo(4.8, 4, 3.55, .35)
+      ctx.lineTo(0, -5)
+      break
+    case 'junction':
+      trace([-4.5, -1.9], [4.5, -1.9], [2.4, -4])
+      trace([4.5, 1.9], [-4.5, 1.9], [-2.4, 4])
+      break
+    case 'heritage':
+      trace([-5.2, -3.7], [-3.8, -2.7], [3.8, -2.7], [5.2, -3.7])
+      trace([-4.8, -.2], [4.8, -.2])
+      trace([-2.85, -2.5], [-2.85, 4.3])
+      trace([2.85, -2.5], [2.85, 4.3])
+      break
+  }
+  ctx.stroke()
+}
+
+function resourceOrigin(tile, x, y) {
+  const height = tile.resource === 'ore' || tile.type === 'resource' ? 28 : 16
+  return project(x + .49, y + .52, height)
+}
+
+function resourceMarker(ctx, { resource, x, y, origin }, scale, showName) {
+  const color = RESOURCE_BORDERS[resource]
+  const radius = showName ? 9 : 8
+  let hitWidth = radius
+  ctx.save()
+  ctx.translate(...origin)
+  ctx.scale(1 / scale, 1 / scale)
+  ctx.fillStyle = color
+  ctx.strokeStyle = '#f6f1d9'
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  if (showName) {
+    ctx.font = '650 10px system-ui, sans-serif'
+    const label = RESOURCES[resource].label
+    const labelWidth = ctx.measureText(label).width
+    hitWidth = radius + labelWidth + 9
+    ctx.roundRect(-radius, -radius, radius + hitWidth, radius * 2, radius)
+    ctx.fill()
+    ctx.stroke()
+    ctx.fillStyle = '#faf3df'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(label, radius + 3, .5)
+  } else {
+    ctx.arc(0, 0, radius, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+  }
+  polygon(ctx, [[-2.5, radius - .4], [2.5, radius - .4], [0, radius + 4]], color)
+  resourceSymbol(ctx, resource)
+  ctx.restore()
+  return {
+    x, y, origin,
+    hits: [[[-radius / scale, -radius / scale], [hitWidth / scale, -radius / scale],
+      [hitWidth / scale, (radius + 4) / scale], [-radius / scale, (radius + 4) / scale]]],
+  }
+}
+
+function drawResources(ctx, tiles, scale, showOverlay, showLabels) {
+  const sites = []
+  tiles.forEach((tile, index) => {
+    const { resource } = tile
+    const color = RESOURCE_BORDERS[resource]
+    if (!color) return
+    const x = index % SIZE
+    const y = Math.floor(index / SIZE)
+    sites.push({ resource, x, y, origin: resourceOrigin(tile, x, y) })
+    if (showOverlay) flat(ctx, x, y, 1, 1, color + '34', 0, color)
+  })
+  return sites.map(site => {
+    const [x, y] = site.origin
+    const labelWidth = RESOURCES[site.resource].label.length * 10 + 26
+    const collision = sites.some(other => {
+      const [dx, dy] = [(other.origin[0] - x) * scale, (other.origin[1] - y) * scale]
+      return other !== site && Math.abs(dy) < 23 && dx > -18 && dx < labelWidth
+    })
+    return resourceMarker(ctx, site, scale, showLabels && !collision)
+  })
+}
+
+function paintBase(ctx, width, height, landscape) {
   const sky = ctx.createLinearGradient(0, 0, 0, height)
-  sky.addColorStop(0, '#e8ece0')
-  sky.addColorStop(1, '#dfe7d7')
+  sky.addColorStop(0, landscape?.sky[0] ?? '#e8ece0')
+  sky.addColorStop(1, landscape?.sky[1] ?? '#dfe7d7')
   ctx.fillStyle = sky
   ctx.fillRect(0, 0, width, height)
   ctx.fillStyle = '#74876c17'
@@ -427,6 +750,7 @@ export function createMap(canvas, { onSelect }) {
   let shiftX = 0
   let shiftY = 0
   let projectedHits = []
+  let resourceHits = []
   let hover = null
   let cursor = null
   let drag = null
@@ -434,7 +758,7 @@ export function createMap(canvas, { onSelect }) {
   let frame = 0
 
   canvas.tabIndex = 0
-  canvas.setAttribute('aria-label', 'みなと市の地図。矢印キーで区画を選び、Enterで決定。')
+  canvas.setAttribute('aria-label', '都市の地図。矢印キーで区画を選び、Enterで決定。')
   if (!canvas.title) canvas.title = '地図はドラッグで移動、矢印キーで区画を選択できます'
   canvas.style.touchAction = 'none'
 
@@ -464,9 +788,11 @@ export function createMap(canvas, { onSelect }) {
   }
 
   function drawScene() {
+    const landscape = LANDSCAPES[city?.scenario]
     scene.setTransform(dpr, 0, 0, dpr, 0, 0)
-    paintBase(scene, width, height)
+    paintBase(scene, width, height, landscape)
     projectedHits = []
+    resourceHits = []
     if (!city) return
     scene.save()
     world(scene)
@@ -483,6 +809,7 @@ export function createMap(canvas, { onSelect }) {
     polygon(scene, rightSide, '#6c825e')
     const projectTiles = new Set(city.projects?.filter(project => project.status === 'construction').map(project => project.y * SIZE + project.x))
     const tint = display.overlay === 'zones'
+    const showResources = display.overlay === 'resources'
     const services = display.overlay === 'services' ? serviceCoverage(city) : null
     const showGrid = display.tool !== 'inspect'
 
@@ -492,10 +819,11 @@ export function createMap(canvas, { onSelect }) {
         const tile = city.tiles[index]
         if (!tile) continue
         const isWater = tile.type === 'water' || tile.terrain === 'water'
+        const ground = isWater ? landscape?.water ?? WATER : landscape?.grass ?? GRASS
         scene.save()
         scene.translate(...project(x, y))
-        flat(scene, 0, 0, 1, 1, pick(isWater ? WATER : GRASS, hash(x, y)))
-        if (isWater) drawWater(scene, city, x, y)
+        flat(scene, 0, 0, 1, 1, pick(ground, hash(x, y)))
+        if (isWater) drawWater(scene, city, x, y, city.scenario === 'harbor' || city.scenario === 'tourism')
         if (tile.type === 'road') road(scene, city, x, y, isWater)
         if (tint && ZONE_COLORS[tile.type]) flat(scene, .02, .02, .96, .96, ZONE_COLORS[tile.type] + 'a6')
         if (services && !isWater && tile.type !== 'road') {
@@ -524,7 +852,7 @@ export function createMap(canvas, { onSelect }) {
           if (tile.type !== 'grass' && tile.type !== 'park' && tile.type !== 'civicpark') {
             flat(scene, .28, .06, .68, .88, '#283e342a')
           }
-          assetAt(scene, tile, x, y, hits)
+          assetAt(scene, city, tile, x, y, hits)
         }
         if (tint && ZONE_COLORS[tile.type]) flat(scene, .04, .77, .17, .17, ZONE_COLORS[tile.type], 0, '#f2efda')
         scene.restore()
@@ -535,6 +863,7 @@ export function createMap(canvas, { onSelect }) {
       const hall = city.tiles.findIndex(tile => tile.type === 'cityhall')
       if (hall !== -1) hallLabel(scene, hall % SIZE, Math.floor(hall / SIZE), scale)
     }
+    resourceHits = drawResources(scene, city.tiles, scale, showResources, showResources && width >= 620 && scale >= .65)
     scene.restore()
   }
 
@@ -567,13 +896,15 @@ export function createMap(canvas, { onSelect }) {
     if (!frame) frame = window.requestAnimationFrame(draw)
   }
 
-  function tileFromEvent(event, useBuildings) {
+  function tileFromEvent(event) {
     const rect = canvas.getBoundingClientRect()
     const sx = (event.clientX - rect.left - centerX) / scale
     const sy = (event.clientY - rect.top - centerY) / scale
-    if (useBuildings) {
-      for (let i = projectedHits.length - 1; i >= 0; i--) {
-        const { x, y, origin, hits } = projectedHits[i]
+    const targets = display.tool === 'inspect' ? [...projectedHits, ...resourceHits]
+      : display.tool === 'resource' ? resourceHits : []
+    if (targets.length) {
+      for (let i = targets.length - 1; i >= 0; i--) {
+        const { x, y, origin, hits } = targets[i]
         if (hits.some(polygon => pointInPolygon(sx - origin[0], sy - origin[1], polygon))) return { x, y }
       }
     }
@@ -608,7 +939,7 @@ export function createMap(canvas, { onSelect }) {
       return
     }
     if (drag || !city) return
-    const tile = tileFromEvent(event, display.tool === 'inspect')
+    const tile = tileFromEvent(event)
     if (!sameTile(tile, hover)) {
       hover = tile
       requestDraw()
@@ -617,7 +948,7 @@ export function createMap(canvas, { onSelect }) {
   canvas.addEventListener('pointerup', event => {
     if (drag?.id !== event.pointerId) return
     if (!drag.active && city) {
-      const tile = tileFromEvent(event, display.tool === 'inspect')
+      const tile = tileFromEvent(event)
       if (tile) onSelect(tile.x, tile.y)
     }
     drag = null
@@ -635,7 +966,8 @@ export function createMap(canvas, { onSelect }) {
     const arrows = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }
     if (!city || (!arrows[event.key] && event.key !== 'Enter' && event.key !== ' ')) return
     event.preventDefault()
-    cursor ??= display.selected ?? { x: 7, y: 8 }
+    const hall = city.tiles.findIndex(tile => tile.type === 'cityhall')
+    cursor ??= display.selected ?? (hall !== -1 ? { x: hall % SIZE, y: Math.floor(hall / SIZE) } : { x: 7, y: 8 })
     if (arrows[event.key]) {
       const [dx, dy] = arrows[event.key]
       cursor = {

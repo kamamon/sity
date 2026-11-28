@@ -1,13 +1,14 @@
 import {
-  createCity, getMetrics, tileAt, buildTile, advanceMonth,
+  createCity, migrateCity, getMetrics, getDepartmentMetrics, getResourceInfo, tileAt, tileIssue, buildTile, advanceMonth,
   createProject, selectBid, negotiate, submitReview, decideProject, cancelProject, changeStaff,
-  setTax, scheduleEvent, cancelEvent, eventCost, buildCost, SIZE, ZONES, PROJECTS, DEPARTMENTS, EVENTS, CHANNELS, TERMS
+  setTax, scheduleEvent, cancelEvent, eventCost, buildCost, ZONES, PROJECTS, DEPARTMENTS, EVENTS, CHANNELS, TERMS
 } from "./simulation.mjs";
 import { createMap } from "./city-map.mjs";
+import { SCENARIOS, RESOURCES, SIZE, createScenarioTiles } from "./scenarios.mjs";
+import { readGame, writeGame } from "./game-saves.mjs";
 import { icon } from "./icons.mjs";
 
 const $ = (selector) => document.querySelector(selector);
-const storageKey = "minato-city-v1";
 const number = new Intl.NumberFormat("ja-JP");
 const format = (value) => number.format(value);
 const money = (value) => format(value) + " 万円";
@@ -35,19 +36,16 @@ const eventStatus = { scheduled: "予定", complete: "開催済み", cancelled: 
 const zoneIcons = { inspect: "pointer", road: "road", residential: "house", commercial: "store", industrial: "factory", park: "trees", bulldoze: "erase" };
 const zoneLabels = { inspect: "調査", road: "道路", residential: "住宅", commercial: "商業", industrial: "工業", park: "公園", bulldoze: "撤去" };
 
-function readCity() {
+function loadGame() {
   try {
-    const saved = JSON.parse(localStorage.getItem(storageKey));
-    if (saved && saved.version === 1 && Array.isArray(saved.city?.tiles) && saved.city.tiles.length === SIZE * SIZE) {
-      return saved.city;
-    }
+    return readGame(window.localStorage);
   } catch {
-    // Start a fresh game if browser storage is unavailable or invalid.
+    return { active: "minato", slots: {} };
   }
-  return createCity();
 }
 
-let city = readCity();
+const game = loadGame();
+let city = game.slots[game.active] ? migrateCity(game.slots[game.active]) : createCity(game.active);
 let page = "overview";
 let activeTool = "inspect";
 let selected = null;
@@ -63,12 +61,32 @@ for (const element of document.querySelectorAll("[data-icon]")) {
 }
 
 function save() {
+  game.slots[game.active] = city;
   try {
-    localStorage.setItem(storageKey, JSON.stringify({ version: 1, city }));
+    writeGame(window.localStorage, game);
     $("#save-label").textContent = "自動保存済み";
   } catch {
     $("#save-label").textContent = "保存できません";
   }
+}
+
+function switchScenario(id) {
+  if (!Object.hasOwn(SCENARIOS, id)) return;
+  dialog.close();
+  if (id === game.active) return;
+  save();
+  game.active = id;
+  city = game.slots[id] ? migrateCity(game.slots[id]) : createCity(id);
+  activeTool = "inspect";
+  selected = null;
+  eventDraft = null;
+  overlay = "normal";
+  $("#map-overlay").value = overlay;
+  map.resetView();
+  save();
+  navigate("overview");
+  window.scrollTo(0, 0);
+  notify(SCENARIOS[id].cityName + "の市政を開きました。");
 }
 
 function notify(message, error = false) {
@@ -116,6 +134,12 @@ const detail = (label, value) => `<div class="details-line"><span>${label}</span
 
 function render() {
   const metrics = getMetrics(city);
+  const scenario = SCENARIOS[game.active];
+  $("#brand-city").textContent = scenario.cityName;
+  $("#city-name").textContent = scenario.cityName;
+  $("#city-tag").textContent = scenario.tag;
+  $("#city-headline").textContent = scenario.headline;
+  document.title = scenario.cityName + " | 市政シミュレーション";
   const focus = document.activeElement;
   const activeNav = focus?.matches("#navigation a") ? focus.hash : null;
   const subpageFocus = focus?.matches("#subpage button[data-action]") ? { ...focus.dataset } : null;
@@ -168,6 +192,14 @@ function renderDashboard(metrics) {
     }).join("")}</div>`;
   $("#activity").innerHTML = heading("市政の動き", "history") +
     `<div class="card-body">${activity(3)}</div><div class="card-footer"><button type="button" data-section="reports">市政記録へ ${icon("chevron-right")}</button></div>`;
+  const resourceCount = city.tiles.filter((tile) => tile.resource).length;
+  const regionalIndustry = $("#regional-industry");
+  regionalIndustry.hidden = resourceCount === 0;
+  if (resourceCount) {
+    regionalIndustry.innerHTML = heading("地域産業", "factory", SCENARIOS[game.active].specialty) +
+      `<div class="card-body">${detail("稼働施設", metrics.resourceSites + " / " + resourceCount + " 件")}${detail("月間収入", money(metrics.resourceIncome))}</div>
+      <div class="card-footer"><button type="button" data-action="resource-layer">資源を地図で見る ${icon("chevron-right")}</button></div>`;
+  }
   renderMap();
 }
 
@@ -179,17 +211,23 @@ function activity(limit) {
 }
 
 function renderMap() {
-  const normalLegend = $("#map-legend-zones");
-  normalLegend.hidden = overlay === "services";
+  const resources = [...new Set(city.tiles.flatMap((tile) => tile.resource ? [tile.resource] : []))];
+  $("#resources-option").disabled = resources.length === 0;
+  $("#map-legend-zones").hidden = overlay === "services" || overlay === "resources";
   $("#map-legend-services").hidden = overlay !== "services";
+  $("#map-legend-resources").hidden = overlay !== "resources";
+  $("#map-legend-resources").innerHTML = resources.map((key) =>
+    `<span><i style="background:${RESOURCES[key].color}"></i>${RESOURCES[key].label}</span>`
+  ).join("");
   const keys = Object.keys(zoneIcons);
+  if (resources.length) keys.splice(-1, 0, "resource");
   if (activeTool in PROJECTS) keys.push(activeTool);
   const focusedTool = document.activeElement?.dataset.action === "tool" ? document.activeElement.dataset.tool : null;
   $("#map-tools").innerHTML = keys.map((type) => {
     const item = ZONES[type] ?? PROJECTS[type];
-    const name = zoneLabels[type] ?? item.label;
-    const title = item ? item.label + (typeof item.cost === "number" ? " " + money(item.cost) : "") : "区画の情報を調べる";
-    return `<button type="button" class="tool" data-action="tool" data-tool="${type}" aria-pressed="${activeTool === type}" title="${escape(title)}">${icon(zoneIcons[type] ?? "hammer")}<span>${name}</span></button>`;
+    const name = zoneLabels[type] ?? (type === "resource" ? "資源" : item.label);
+    const title = item ? item.label + (type !== "resource" && typeof item.cost === "number" ? " " + money(item.cost) : "") : "区画の情報を調べる";
+    return `<button type="button" class="tool" data-action="tool" data-tool="${type}" aria-pressed="${activeTool === type}" title="${escape(title)}">${icon(zoneIcons[type] ?? (type === "resource" ? "factory" : "hammer"))}<span>${name}</span></button>`;
   }).join("");
   if (focusedTool) {
     $("#map-tools").querySelector(`[data-tool="${focusedTool}"]`)?.focus({ preventScroll: true });
@@ -199,15 +237,28 @@ function renderMap() {
     $("#tile-detail").innerHTML = `<span><strong>${PROJECTS[activeTool].label}</strong> 道路に接する空き地を選択</span>${action("用地選定を終了", "tool", 'data-tool="inspect"')}`;
   } else if (selected) {
     const tile = tileAt(city, selected.x, selected.y);
+    const resource = getResourceInfo(city, selected.x, selected.y);
     const name = tile.type === "road" && tile.terrain === "water" ? "橋" : ZONES[tile.type]?.label ?? PROJECTS[tile.type]?.label ??
       { grass: "空き地", water: "水域", cityhall: "市役所" }[tile.type];
     const project = city.projects.find((item) => item.x === selected.x && item.y === selected.y && !["complete", "cancelled"].includes(item.status));
     const level = ["residential", "commercial", "industrial"].includes(tile.type) && tile.level > 0 ? "・開発 Lv." + tile.level : "";
-    $("#tile-detail").innerHTML = `<span><strong>${name}</strong>区画 ${selected.x + 1}–${selected.y + 1}${level}${activeTool in ZONES ? " ／ 選択中 " + ZONES[activeTool].label + " " + money(buildCost(city, selected.x, selected.y, activeTool)) : ""}</span>${project ? action("案件を開く", "project", `data-id="${project.id}"`) : ""}`;
+    if (resource && ["inspect", "resource"].includes(activeTool)) {
+      const status = resource.built ? (resource.connected ? "稼働中" : "道路未接続") : "未整備";
+      const operation = DEPARTMENTS[resource.department].label;
+      const income = resource.built && !resource.connected ? "市役所につながる道路に接すると稼働します。" :
+        (resource.built ? "月間収入 " : "月間収入見込 ") + money(resource.income) + "・雇用 " + format(resource.jobs) + " 人";
+      const issue = resource.built ? null : tileIssue(city, selected.x, selected.y, "resource");
+      $("#tile-detail").innerHTML = `<div class="resource-detail"><span><strong>${resource.built ? resource.facility : resource.label}</strong>${status} · 区画 ${selected.x + 1}–${selected.y + 1}</span>
+        <span>${operation} · ${income}</span>${!resource.built ? `<span>${issue ?? resource.description}</span>` : ""}</div>
+        ${!resource.built ? action(resource.facility + "を整備 · " + money(resource.cost), "develop-resource", issue ? "disabled" : "", "primary") : ""}`;
+    } else {
+      const selectedTool = activeTool in ZONES && activeTool !== "resource" ? " ／ 選択中 " + ZONES[activeTool].label + " " + money(buildCost(city, selected.x, selected.y, activeTool)) : "";
+      $("#tile-detail").innerHTML = `<span><strong>${name}</strong>区画 ${selected.x + 1}–${selected.y + 1}${level}${selectedTool}</span>${project ? action("案件を開く", "project", `data-id="${project.id}"`) : ""}`;
+    }
   } else {
     const tool = ZONES[activeTool];
     $("#tile-detail").innerHTML = tool
-      ? `<span><strong>${tool.label} · ${money(tool.cost)}</strong>${tool.description}</span>`
+      ? `<span><strong>${tool.label}${activeTool === "resource" ? "" : " · " + money(tool.cost)}</strong>${tool.description}</span>`
       : `<span><strong class="tile-marker">${icon("pin")}</strong>地図上の区画を選択するか、上のツールで都市を整備できます。</span>`;
   }
   map.render(city, { tool: activeTool, selected, overlay });
@@ -223,7 +274,7 @@ function useTile(x, y) {
       activeTool = "inspect";
       if (project) openModal("project", project.id);
     });
-  } else if (activeTool in ZONES) {
+  } else if (activeTool in ZONES && activeTool !== "resource") {
     const error = buildTile(city, x, y, activeTool);
     change(error, ZONES[activeTool].label + "を反映しました。");
     if (!error) return;
@@ -248,13 +299,22 @@ function renderPage(metrics) {
 }
 
 function hallPage(metrics) {
+  const sections = new Map();
+  for (const [key, item] of Object.entries(DEPARTMENTS)) {
+    if (!sections.has(item.group)) sections.set(item.group, []);
+    sections.get(item.group).push([key, item]);
+  }
   return `<section class="card sub-card"><h2>税務・財政</h2><p>税率を上げると市税収入が増え、市民満足度と転入に影響します。</p>
     <form id="tax-form"><div class="form-grid"><label class="field">市税率（%）<input name="rate" type="number" min="4" max="16" step="1" value="${city.tax}" required></label><div>${detail("翌月の収入見込", money(metrics.income))}${detail("翌月の支出見込", money(metrics.expenses))}</div></div><button class="button primary" type="submit">税率を反映</button></form></section>
     <h2 class="section-heading">部局と職員配置</h2>
     <p class="quiet staff-summary">月間の審査枠 ${metrics.reviewCapacity} 件・工事監督枠 ${metrics.constructionCapacity} 件・人件費 ${money(metrics.payroll)}</p>
-    <div class="sub-grid">${Object.entries(DEPARTMENTS).map(([key, item]) =>
-      `<section class="card sub-card"><h2>${item.label}</h2><p>${item.description}</p><div class="staff-controls">${action(icon("minus"), "staff", `data-dept="${key}" data-delta="-1" aria-label="${item.label}の職員を1人減らす"`)}<strong>${city.departments[key]} 人</strong>${action(icon("plus"), "staff", `data-dept="${key}" data-delta="1" aria-label="${item.label}の職員を1人増やす"`)}</div></section>`
-    ).join("")}</div>`;
+    ${[...sections].map(([label, departments]) => `<h3 class="department-heading">${label}</h3>
+      <div class="sub-grid three">${departments.map(([key, item]) => {
+        const staff = city.departments[key];
+        return `<section class="card sub-card department-card"><h2>${item.label}</h2><p>${item.description}</p>
+          <p class="department-effect">${getDepartmentMetrics(city, key, metrics)}</p>
+          <div class="staff-controls">${action(icon("minus"), "staff", `data-dept="${key}" data-delta="-1" aria-label="${item.label}の職員を1人減らす" ${staff <= 1 ? "disabled" : ""}`)}<strong>${staff} 人</strong>${action(icon("plus"), "staff", `data-dept="${key}" data-delta="1" aria-label="${item.label}の職員を1人増やす" ${staff >= 12 ? "disabled" : ""}`)}</div></section>`;
+      }).join("")}</div>`).join("")}`;
 }
 
 function contractsPage() {
@@ -264,8 +324,8 @@ function contractsPage() {
     <h2 class="section-heading">契約台帳</h2><div class="stack">${ordered.map((project) => projectRow(project)).join("") || '<p class="empty">公共事業で用地を選ぶと、契約案件が追加されます。</p>'}</div>`;
 }
 
-function outreachPage() {
-  return `<div class="sub-grid"><section class="card sub-card"><h2>広報・催しを企画</h2><p>告知媒体と規模に応じて、予算と集客効果が変わります。1か月の運営枠は ${city.departments.community} 件です。</p>
+function outreachPage(metrics) {
+  return `<div class="sub-grid"><section class="card sub-card"><h2>広報・催しを企画</h2><p>告知媒体と規模に応じて、予算と集客効果が変わります。1か月の運営枠は ${metrics.eventCapacity} 件です。</p>
     <form id="event-form"><div class="form-grid">
       <label class="field">企画<select name="type">${options(EVENTS, eventDraft?.type)}</select></label>
       <label class="field">告知媒体<select name="channel">${options(CHANNELS, eventDraft?.channel)}</select></label>
@@ -306,8 +366,9 @@ function reportsPage(metrics) {
   return `<div class="sub-grid">
     <section class="card sub-card"><h2>財政の見通し</h2><p>${dateLabel(city.month)}時点</p>
     ${detail("市の資金", money(city.funds))}${detail("翌月収入見込", money(metrics.income))}${detail("翌月支出見込", money(metrics.expenses))}${detail("翌月収支見込", signed(metrics.balance) + " 万円")}
+    ${metrics.resourceSites ? detail("収入に含まれる地域産業収入", money(metrics.resourceIncome)) : ""}
     ${city.previousMonth ? detail("直近の月次処理による資金増減", signed(city.lastBalance) + " 万円") : ""}</section>
-    <section class="card sub-card"><h2>市政の目標</h2><p>${completed ? "すべての目標を達成しました。引き続き市を発展させられます。" : "人口・満足度・公共事業の目標を達成しましょう。"}</p>${goals.map(([label, done, value]) => detail(label, (done ? "達成 · " : "") + value)).join("")}${detail("市内の雇用枠", format(metrics.jobs) + " 人")}${detail("公共サービス", metrics.service + "%")}</section>
+    <section class="card sub-card"><h2>市政の目標</h2><p>${completed ? "すべての目標を達成しました。引き続き市を発展させられます。" : "人口・満足度・公共事業の目標を達成しましょう。"}</p>${goals.map(([label, done, value]) => detail(label, (done ? "達成 · " : "") + value)).join("")}${detail("市内の雇用枠", format(metrics.jobs) + " 人")}${detail("公共サービス", metrics.service + "%")}${detail("災害への備え", metrics.preparedness + "%")}</section>
     </div><section class="card sub-card" style="margin-top: 14px"><h2>市政記録</h2>${activity(30)}</section>`;
 }
 
@@ -317,14 +378,49 @@ function openModal(type, id = null) {
   if (!dialog.open) dialog.showModal();
 }
 
+const previewColors = {
+  water: "#78aeb0", road: "#657571", cityhall: "#fff0c4", residential: "#81a370",
+  commercial: "#668fa7", industrial: "#ba965e", park: "#8da166", grass: "#acbf98"
+};
+
+function drawScenarioPreviews() {
+  for (const canvas of dialog.querySelectorAll("[data-preview]")) {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) continue;
+    const tiles = createScenarioTiles(canvas.dataset.preview);
+    const halfWidth = 4;
+    const halfHeight = 2;
+    tiles.forEach((tile, index) => {
+      const x = index % SIZE;
+      const y = Math.floor(index / SIZE);
+      const px = canvas.width / 2 + (x - y) * halfWidth;
+      const py = 6 + (x + y) * halfHeight;
+      const terrainColor = { rock: "#899585", beach: "#d0bd8e", field: "#9bab67", woods: "#899e75" }[tile.landscape];
+      ctx.fillStyle = tile.resource ? RESOURCES[tile.resource].color : (tile.type === "grass" && terrainColor) || previewColors[tile.type] || previewColors.grass;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px + halfWidth, py + halfHeight);
+      ctx.lineTo(px, py + halfHeight * 2);
+      ctx.lineTo(px - halfWidth, py + halfHeight);
+      ctx.closePath();
+      ctx.fill();
+      if (tile.resource) {
+        ctx.fillStyle = "#fff7d5";
+        ctx.fillRect(px - 1, py + 1, 2, 2);
+      }
+    });
+  }
+}
+
 function renderDialog() {
   const item = modal?.type === "project" ? city.projects.find((project) => project.id === modal.id) : null;
-  let title = "みなと市の遊び方";
+  let title = "市政シミュレーションの遊び方";
   let body = `<p class="quiet">市長として、人口・市民満足度・財政のバランスを取りながら市を発展させます。</p>
     <ol><li><b>都市を整備</b>。市役所から道路を延ばし、道路沿いに住宅・商業・産業の区画と公園を配置します。</li>
     <li><b>契約を進める</b>。市役所の案件で複数の見積もりを比較し、価格・工期・品質の条件を交渉します。</li>
     <li><b>翌月へ進める</b>。審査を依頼してから月を進め、市長決裁で承認します。工事中の案件は毎月進捗します。</li>
-    <li><b>市政を調整</b>。職員配置や税率を見直し、広報・イベントを設定します。月次レポートで目標と収支を確認できます。</li></ol>
+    <li><b>市政を調整</b>。職員配置や税率を見直し、広報・イベントを設定します。月次レポートで目標と収支を確認できます。</li>
+    <li><b>地域の資源を活かす</b>。「マップ切替」で地形と産業を選びます。資源のある区画を道路で市役所につなぎ、専用施設を整備すると収入と雇用が生まれます。</li></ol>
     <p class="quiet">地図はドラッグで移動できます。矢印キーで区画を移動し、Enter でも選択できます。進行状況はこのブラウザに自動保存されます。</p>`;
   if (item) {
     title = PROJECTS[item.type].label;
@@ -334,7 +430,7 @@ function renderDialog() {
     const idAttribute = `data-id="${item.id}"`;
     const summary = item.status === "review" ? "翌月以降、担当部局の審査枠に応じて決裁待ちになります。" :
       item.status === "decision" ? "決裁で承認すると契約金額が引き落とされ、工事が始まります。" :
-      item.status === "construction" ? "工事の残り " + item.remaining + " か月。道路の接続と建設管理課の監督枠が必要です。" :
+      item.status === "construction" ? "工事の残り " + item.remaining + " か月。市役所への道路接続と公共建築課・道路課の監督枠が必要です。" :
       item.status === "complete" ? "供用を開始しました。" : item.status === "cancelled" ? "計画を取り下げました。" : "業者と条件を選び、担当部局に審査を依頼します。";
     body = `<div class="sub-card-head"><p class="quiet">${item.id} · ${department} · 区画 ${item.x + 1}–${item.y + 1}</p>${badge(item.status)}</div>
       <p class="quiet">${summary}</p>
@@ -347,6 +443,18 @@ function renderDialog() {
         action("承認して契約", "approve", idAttribute, "primary") + action("差し戻す", "return", idAttribute) : ""}${editable ?
         action("計画を取り下げ", "cancel-project-prompt", idAttribute, "danger") : ""}</div>
       <h3 class="section-heading">起案・交渉記録</h3><ol>${item.history.map((entry) => `<li>${escape(typeof entry === "string" ? entry : dateLabel(entry.month) + " · " + entry.text)}</li>`).join("")}</ol>`;
+  } else if (modal?.type === "scenarios") {
+    title = "マップを選ぶ";
+    body = `<p class="quiet scenario-intro">地形と地域資源を見比べてマップを選びます。進行はマップごとに自動保存されます。</p>
+      <div class="scenario-grid">${Object.entries(SCENARIOS).map(([id, scenario]) => {
+        const saved = game.slots[id];
+        const current = id === game.active;
+        return `<button class="scenario-card" type="button" data-action="switch-scenario" data-id="${id}" ${current ? 'aria-current="true"' : ""}>
+          <span class="scenario-art scenario-${id}"><canvas data-preview="${id}" width="172" height="84" aria-hidden="true"></canvas></span>
+          <span class="scenario-copy"><span class="scenario-tag">${scenario.tag}</span><strong>${scenario.label}</strong><span class="scenario-description">${scenario.description}</span>
+          <span class="scenario-progress">${current ? "プレイ中" : saved ? "再開 · " + dateLabel(saved.month) : "新しく始める"} ${icon("chevron-right")}</span></span>
+        </button>`;
+      }).join("")}</div>`;
   } else if (modal?.type === "cancel-project" || modal?.type === "cancel-event") {
     const projectCancellation = modal.type === "cancel-project";
     title = projectCancellation ? "計画を取り下げますか？" : "イベントを中止しますか？";
@@ -354,7 +462,9 @@ function renderDialog() {
       <div class="dialog-feedback" role="alert"></div><div class="row-actions">${action(projectCancellation ? "取り下げる" : "中止する", modal.type, `data-id="${modal.id}"`, "danger")}${action("戻る", projectCancellation ? "project" : "close", `data-id="${modal.id}"`)}</div>`;
   }
   const currentAction = dialog.contains(document.activeElement) ? { ...document.activeElement.dataset } : null;
+  dialog.classList.toggle("scenario-dialog", modal?.type === "scenarios");
   dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">${title}</h2>${action(icon("x"), "close", 'aria-label="閉じる"')}</div><div class="dialog-body">${body}</div>`;
+  if (modal?.type === "scenarios") drawScenarioPreviews();
   if (currentAction?.action) {
     [...dialog.querySelectorAll("button[data-action]")].find((button) =>
       Object.entries(currentAction).every(([key, value]) => button.dataset[key] === value)
@@ -370,11 +480,35 @@ const actions = {
     change(error, dateLabel(city.month) + "になりました。月次決算 " + signed(city.lastBalance) + " 万円");
   },
   help: () => openModal("help"),
+  scenarios: () => openModal("scenarios"),
+  "switch-scenario": ({ id }) => switchScenario(id),
   close: () => dialog.close(),
   "zoom-in": () => map.zoom(1),
   "zoom-out": () => map.zoom(-1),
   "zoom-reset": () => map.resetView(),
-  tool: ({ tool }) => { activeTool = tool; renderMap(); },
+  tool: ({ tool }) => {
+    activeTool = tool;
+    if (tool === "resource") {
+      overlay = "resources";
+      $("#map-overlay").value = overlay;
+    }
+    renderMap();
+  },
+  "resource-layer": () => {
+    activeTool = "inspect";
+    overlay = "resources";
+    $("#map-overlay").value = overlay;
+    renderMap();
+    $("#city-map").scrollIntoView({ block: "nearest" });
+    $("#city-map").focus({ preventScroll: true });
+  },
+  "develop-resource": () => {
+    if (!selected) return;
+    const { x, y } = selected;
+    const resource = getResourceInfo(city, x, y);
+    if (!resource) return;
+    change(buildTile(city, x, y, "resource"), resource.facility + "を整備しました。");
+  },
   site: ({ tool }) => {
     activeTool = tool;
     selected = null;

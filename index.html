@@ -14,11 +14,12 @@
     <aside class="sidebar">
       <a class="brand" href="#overview">
         <span class="brand-mark" data-icon="landmark"></span>
-        <span><strong>みなと市</strong><small>MINATO CITY</small></span>
+        <span><strong id="brand-city">みなと市</strong><small>MINATO CITY</small></span>
       </a>
       <nav id="navigation" aria-label="市政メニュー"></nav>
       <div class="sidebar-bottom">
         <div class="save-state"><span></span> <b id="save-label">自動保存</b></div>
+        <button class="sidebar-help scenario-shortcut" type="button" data-action="scenarios"><span data-icon="map"></span> マップ切替</button>
         <button class="sidebar-help" type="button" data-action="help"><span data-icon="help"></span> 遊び方</button>
       </div>
     </aside>
@@ -33,15 +34,18 @@
       <main id="main">
         <section id="overview" class="overview" aria-label="都市概要">
           <div class="page-heading">
-            <div><div class="eyebrow"><span></span> 都市経営シミュレーション</div><h1>みなと市</h1><p>街をつくり、市政を動かす。</p></div>
-            <button class="button secondary" type="button" data-section="reports"><span data-icon="chart"></span> 月次レポート</button>
+            <div><div class="eyebrow"><span></span><b id="city-tag">都市経営シミュレーション</b></div><h1 id="city-name">みなと市</h1><p id="city-headline">街をつくり、市政を動かす。</p></div>
+            <div class="row-actions overview-actions">
+              <button class="button secondary" type="button" data-section="reports"><span data-icon="chart"></span> 月次レポート</button>
+              <button class="button primary" type="button" data-action="scenarios"><span data-icon="map"></span> マップ切替</button>
+            </div>
           </div>
           <div class="stats-grid" id="stats"></div>
           <div class="dashboard-grid">
             <section class="card map-card" aria-labelledby="map-heading">
               <div class="card-heading">
                 <div class="card-title"><span class="heading-icon" data-icon="map"></span><div><h2 id="map-heading">都市マップ</h2><p>区画を選択して詳細を表示</p></div></div>
-                <label class="map-layer"><span data-icon="layers"></span><select id="map-overlay" aria-label="地図の表示レイヤー"><option value="normal">標準表示</option><option value="zones">用途地域</option><option value="services">公共サービス</option></select></label>
+                <label class="map-layer"><span data-icon="layers"></span><select id="map-overlay" aria-label="地図の表示レイヤー"><option value="normal">標準表示</option><option value="zones">用途地域</option><option value="services">公共サービス</option><option value="resources" id="resources-option">地域資源</option></select></label>
               </div>
               <div class="map-viewport">
                 <canvas id="city-map" tabindex="0" aria-label="都市マップ。矢印キーで区画を移動、Enterで選択。"></canvas>
@@ -56,11 +60,13 @@
                 <span><i class="residential"></i>住宅地</span><span><i class="commercial"></i>商業地</span><span><i class="industrial"></i>工業地</span><span><i class="park"></i>公園・緑地</span><span><i class="civic"></i>公共施設</span><span><i class="water"></i>水域</span>
               </div>
               <div class="legend" id="map-legend-services" hidden><span><i class="coverage-high"></i>充実</span><span><i class="coverage-mid"></i>標準</span><span><i class="coverage-low"></i>不足</span></div>
+              <div class="legend" id="map-legend-resources" hidden></div>
               <div id="map-tools" class="map-tools"></div>
               <div id="tile-detail" class="tile-detail" aria-live="polite"></div>
             </section>
             <div class="dashboard-side">
               <section class="card" id="agenda"></section>
+              <section class="card" id="regional-industry" hidden></section>
               <section class="card" id="demand"></section>
               <section class="card" id="activity"></section>
             </div>
