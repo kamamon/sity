@@ -10,7 +10,7 @@ const baseMetrics = { service: 68, jobs: 700, capacity: 1480 }
 function sampleCity() {
   return {
     month: 0, population: 1280, funds: 24800, approval: 72, logs: [],
-    departments: { logistics: 2, industry: 2, health: 2, safety: 1, families: 2 },
+    departments: { logistics: 2, industry: 2, health: 2, safety: 1, families: 2, tourism: 2, agriculture: 2 },
     civic: createCivicState(),
   }
 }
@@ -42,6 +42,38 @@ test('connected civic buildings contribute additional capacity and safety', () =
   assert.equal(after.childcareCapacity, before.childcareCapacity + 48)
   assert.equal(after.medicalCapacity, before.medicalCapacity + 54 + 142)
   assert.ok(after.safetyScore > before.safetyScore)
+})
+
+test('new family and safety policies improve their own outcomes without changing medical capacity', () => {
+  const city = sampleCity()
+  const before = civicMetrics(city, baseMetrics)
+  for (const id of ['schoolRoutes', 'cameras']) {
+    assert.equal(setPolicy(city, id, 2), null)
+  }
+  const safer = civicMetrics(city, baseMetrics)
+  assert.ok(safer.crimeRate < before.crimeRate)
+  assert.equal(safer.birthRate, before.birthRate)
+  for (const id of ['maternity', 'schoolAid']) {
+    assert.equal(setPolicy(city, id, 2), null)
+  }
+  const supported = civicMetrics(city, baseMetrics)
+  assert.ok(supported.birthRate > safer.birthRate)
+  assert.ok(supported.familySupport > before.familySupport)
+  assert.ok(supported.policyCosts > safer.policyCosts)
+  assert.equal(supported.medicalCapacity, before.medicalCapacity)
+})
+
+test('remote medicine adds extra slots only for at most two connected facilities', () => {
+  const city = sampleCity()
+  const context = { clinics: 2, hospitals: 1 }
+  const before = civicMetrics(city, baseMetrics, context)
+  assert.equal(setPolicy(city, 'remoteCare', 2), null)
+  const remote = civicMetrics(city, baseMetrics, context)
+  assert.equal(remote.medicalCapacity - before.medicalCapacity, 24 + 13 * 2)
+  assert.equal(setPolicy(city, 'medicalRide', 2), null)
+  const ride = civicMetrics(city, baseMetrics, context)
+  assert.equal(ride.medicalCapacity - remote.medicalCapacity, 23)
+  assert.ok(ride.deathRate < remote.deathRate)
 })
 
 test('corporate negotiations need staff, review reopens on revision and costs are paid once', () => {
@@ -110,6 +142,25 @@ test('company proposals can be returned or withdrawn and active companies can le
   assert.ok(civicMetrics(city, baseMetrics).medicalCapacity < withCompany.medicalCapacity)
 })
 
+test('sector-specific agreement offers apply distinct effects only after approval', () => {
+  const city = sampleCity()
+  const baseline = civicMetrics(city, baseMetrics)
+  for (const [id, offer] of [['tourism', 1], ['manufacturing', 1], ['produce', 2]]) {
+    assert.equal(negotiateCompany(city, id, offer), null)
+  }
+  assert.equal(civicMetrics(city, baseMetrics).companyVisitors, 0)
+  city.month += 1
+  for (const id of ['tourism', 'manufacturing', 'produce']) {
+    assert.equal(decideCompany(city, id, true), null)
+  }
+  const active = civicMetrics(city, baseMetrics)
+  assert.equal(active.companyVisitors, COMPANIES.tourism.offers[1].visitors)
+  assert.equal(active.companyPollution, COMPANIES.manufacturing.offers[1].pollution)
+  assert.ok(active.familySupport > baseline.familySupport)
+  assert.equal(endCompany(city, 'manufacturing'), null)
+  assert.equal(civicMetrics(city, baseMetrics).companyPollution, 0)
+})
+
 test('fractional monthly forecasts accumulate consistently and survive migration', () => {
   const city = sampleCity()
   city.population = 100
@@ -142,4 +193,6 @@ test('old cities get standard civic state and malformed policy and company entri
   assert.equal(Object.hasOwn(state.policies, 'ignored'), false)
   assert.equal(state.companies.logistics.status, 'available')
   assert.equal(state.companies.retail.status, 'review')
+  assert.equal(state.policies.remoteCare, 0)
+  assert.equal(state.companies.tourism.status, 'available')
 })

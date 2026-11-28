@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import {
   advanceMonth, buildTile, cancelEvent, cancelProject, changeStaff, createCity,
   createProject, decideProject, eventCost, eventIssue, getEventTypes, getMetrics, getResourceInfo, migrateCity, negotiate, nextEventOffset, scheduleEvent,
-  selectBid, serviceAt, setTax, submitReview, tileAt, tileIssue, DEPARTMENTS, SIZE,
+  selectBid, serviceAt, setTax, submitReview, tileAt, tileIssue, DEPARTMENTS, PROJECTS, SIZE,
 } from '../simulation.mjs'
 import { decideCompany, negotiateCompany, setPolicy } from '../civic.mjs'
+import { setEconomicPolicy } from '../economy.mjs'
 import { SCENARIOS } from '../scenarios.mjs'
 
 test('contract revisions restart review and an accepted contract is paid once', () => {
@@ -107,6 +108,7 @@ test('older city saves keep their progress and map while staff transfers into ex
   city.departments = { planning: 4, finance: 3, publicworks: 5, community: 6 }
   delete city.scenario
   delete city.civic
+  delete city.economy
 
   const migrated = migrateCity(JSON.parse(JSON.stringify(city)))
   assert.equal(migrated.scenario, 'minato')
@@ -118,6 +120,7 @@ test('older city saves keep their progress and map while staff transfers into ex
   assert.deepEqual(migrated.tiles, city.tiles)
   assert.deepEqual(migrated.projects, city.projects)
   assert.ok(migrated.civic)
+  assert.deepEqual(migrated.economy.history, [])
   assert.equal(migrated.funds, city.funds)
   assert.equal(migrated.month, city.month)
   advanceMonth(migrated)
@@ -260,4 +263,86 @@ test('monthly settlement counts civic policy costs and business income once', ()
   advanceMonth(city)
   assert.equal(city.funds - fundsBeforeMonth, forecast.balance)
   assert.equal(city.civic.last.naturalChange, forecast.civic.naturalChange)
+})
+
+test('economic measures enter the budget and month-end history includes actual civic counts', () => {
+  const city = createCity()
+  const before = getMetrics(city)
+  assert.equal(setEconomicPolicy(city, 'industryInvestment', 1), null)
+  const forecast = getMetrics(city)
+  assert.equal(forecast.expenses - before.expenses, forecast.economy.policyCosts)
+  assert.equal(forecast.jobs - before.jobs, forecast.economy.addedJobs)
+  assert.ok(forecast.economy.annualGDP > 0)
+  assert.equal(forecast.taxRevenue, Math.round(forecast.taxBase * city.tax / 100))
+
+  advanceMonth(city)
+  const [record] = city.economy.history
+  assert.equal(record.month, city.month)
+  assert.equal(record.income - record.expenses, city.lastBalance)
+  assert.equal(record.funds, city.funds)
+  assert.equal(record.civic.incidents, city.civic.last.incidents)
+  assert.equal(record.civic.births, city.civic.last.births)
+  assert.equal(record.civic.deaths, city.civic.last.deaths)
+  assert.equal(record.civic.naturalChange, city.civic.last.naturalChange)
+  assert.equal(record.annualGDP, getMetrics(city).economy.annualGDP)
+
+  for (let month = 1; month < 63; month += 1) advanceMonth(city)
+  const restored = migrateCity(JSON.parse(JSON.stringify(city)))
+  assert.equal(restored.economy.history.length, 60)
+  assert.equal(restored.economy.history[0].month, 4)
+  assert.deepEqual(restored.economy.history, city.economy.history)
+})
+
+test('new public works require suitable land and improve their connected services', () => {
+  for (const [type, outcome] of [
+    ['library', (city, x, y) => serviceAt(city, x, y)],
+    ['vocational', city => getMetrics(city).trainingJobs],
+    ['wastewater', city => getMetrics(city).environmentalMitigation],
+  ]) {
+    const city = createCity()
+    if (type === 'wastewater') assert.match(tileIssue(city, 7, 9, type), /水辺/)
+    const index = city.tiles.findIndex((_, i) => !tileIssue(city, i % SIZE, Math.floor(i / SIZE), type))
+    assert.ok(index >= 0, type)
+    const x = index % SIZE
+    const y = Math.floor(index / SIZE)
+    const initial = outcome(city, x, y)
+    assert.equal(createProject(city, type, x, y), null)
+    const plan = city.projects.at(-1)
+    assert.equal(submitReview(city, plan.id), null)
+    advanceMonth(city)
+    assert.equal(decideProject(city, plan.id, true), null)
+    for (let month = 0; month < plan.quote.months; month += 1) advanceMonth(city)
+    assert.equal(tileAt(city, x, y).type, type)
+    assert.ok(outcome(city, x, y) > initial, type)
+  }
+})
+
+test('prepaid maintenance cuts upkeep only for the first twelve months after opening', () => {
+  const city = createCity()
+  const [park] = city.projects
+  assert.equal(negotiate(city, park.id, 'warranty'), null)
+  assert.equal(park.quote.cost, Math.round(PROJECTS.civicpark.cost * 1.06))
+  assert.equal(submitReview(city, park.id), null)
+  advanceMonth(city)
+  assert.equal(decideProject(city, park.id, true), null)
+  for (let month = 0; month < park.quote.months; month += 1) advanceMonth(city)
+  const reducedExpenses = getMetrics(city).expenses
+  for (let month = 0; month < 11; month += 1) advanceMonth(city)
+  assert.equal(getMetrics(city).expenses, reducedExpenses)
+  advanceMonth(city)
+  const upkeep = PROJECTS.civicpark.upkeep
+  assert.equal(getMetrics(city).expenses - reducedExpenses, upkeep - Math.round(upkeep * 0.75))
+})
+
+test('a skills fair changes industrial demand and outreach methods target other effects', () => {
+  const city = createCity()
+  for (const channel of ['bulletin', 'fm', 'posters']) {
+    assert.equal(scheduleEvent(city, { type: 'skills', channel, offset: 1, scale: 1 }), null)
+  }
+  advanceMonth(city)
+  const [bulletin, fm, posters] = city.events.map(event => event.result)
+  assert.ok(city.publicity.industrial > 0)
+  assert.equal(fm.approval - bulletin.approval, 2)
+  assert.ok(posters.residential > bulletin.residential)
+  assert.ok(fm.industrial > bulletin.industrial)
 })

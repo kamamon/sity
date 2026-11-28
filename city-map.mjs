@@ -60,6 +60,17 @@ const ZONE_COLORS = {
   park: '#779b4d', civicpark: '#779b4d', cityhall: '#eee2b4',
   clinic: '#a45b64', transit: '#4b799b', resilience: '#7a6886',
   policestation: '#4b6c8a', daycare: '#a98048', hospital: '#a45b64',
+  vocational: '#56847a', library: '#92664e', wastewater: '#477e80',
+}
+const PUBLIC_BUILDINGS = new Set([
+  'cityhall', 'clinic', 'transit', 'resilience', 'daycare', 'hospital',
+  'policestation', 'vocational', 'library', 'wastewater',
+])
+const PROJECT_PHASES = {
+  estimate: { label: '見積もり', symbol: '見', color: '#805c45' },
+  review: { label: '審査中', symbol: '審', color: '#58677d' },
+  decision: { label: '決裁待ち', symbol: '決', color: '#55694d' },
+  construction: { label: '工事中', symbol: '工', color: '#8a642c' },
 }
 const WALLS = {
   chalk: ['#f1e7cf', '#c4b9a2', '#ded1b5'],
@@ -385,6 +396,35 @@ function publicBuilding(ctx, type, hits) {
     box(ctx, .18, .18, .63, .51, 13.6, 2.4, ROOFS.grey, hits)
     flat(ctx, .38, .31, .19, .16, '#d6c881', 16.1)
     box(ctx, .36, .69, .22, .16, 4.8, 2, WALLS.stone, hits)
+  } else if (type === 'vocational') {
+    box(ctx, .105, .15, .8, .59, 0, 12, WALLS.teal, hits)
+    windows(ctx, .105, .15, .8, .59, 1, 10, 4, 2, ['#d4e1d0', '#acc5bd'])
+    for (const x of [.21, .47, .73]) {
+      box(ctx, x, .25, .13, .37, 12, 2.2, WALLS.blue, hits)
+    }
+    box(ctx, .54, .71, .27, .18, 0, 6.3, WALLS.chalk, hits)
+    line(ctx, .56, .89, .79, .89, '#757b6c', .8, 4.6)
+    line(ctx, .56, .89, .79, .89, '#757b6c', .8, 2.7)
+  } else if (type === 'library') {
+    box(ctx, .115, .14, .78, .62, 0, 14.6, WALLS.brick, hits)
+    windows(ctx, .115, .14, .78, .62, .4, 12.9, 4, 2, ['#8fa7a0', '#668783'])
+    box(ctx, .09, .12, .825, .655, 14.6, 2.1, WALLS.chalk, hits)
+    box(ctx, .38, .72, .25, .17, 0, 2, WALLS.stone, hits)
+    box(ctx, .31, .71, .045, .045, 1, 8.1, WALLS.chalk, hits)
+    box(ctx, .65, .71, .045, .045, 1, 8.1, WALLS.chalk, hits)
+    box(ctx, .29, .7, .437, .1, 9.1, 2, WALLS.chalk, hits)
+    tree(ctx, .82, .82, .74, .74)
+  } else if (type === 'wastewater') {
+    flat(ctx, .07, .06, .86, .9, '#afb8a4')
+    for (const x of [.29, .68]) {
+      dot(ctx, x, .68, 8, 4.5, '#526865')
+      dot(ctx, x, .68, 7.6, 4.05, '#cfccb1', 2.6)
+      dot(ctx, x, .68, 5.95, 3.1, '#649c9b', 2.7)
+      line(ctx, x - .14, .68, x + .14, .68, '#d2dad0', 1, 2.9)
+    }
+    box(ctx, .15, .16, .49, .27, 0, 7.7, WALLS.stone, hits)
+    windows(ctx, .15, .16, .49, .27, 0, 7.2, 3, 1, ['#819997', '#6d8886'])
+    box(ctx, .76, .23, .09, .09, 0, 11, WALLS.blue, hits)
   } else {
     const palette = type === 'clinic' ? WALLS.chalk : type === 'transit' ? WALLS.blue : WALLS.stone
     box(ctx, .14, .15, .68, .64, 0, 13, palette, hits)
@@ -579,21 +619,55 @@ function assetAt(ctx, city, tile, x, y, hits) {
   if (tile.type === 'commercial') commercial(ctx, seed, level, hits)
   if (tile.type === 'industrial') industrial(ctx, seed, level, hits)
   if (tile.type === 'park' || tile.type === 'civicpark') garden(ctx, x, y, tile.type === 'civicpark')
-  if (['cityhall', 'clinic', 'transit', 'resilience', 'daycare', 'hospital', 'policestation'].includes(tile.type)) {
+  if (PUBLIC_BUILDINGS.has(tile.type)) {
     publicBuilding(ctx, tile.type, hits)
   }
   if (tile.type === 'grass') landFeatures(ctx, tile, x, y)
 }
 
-function drawConstruction(ctx) {
+function drawConstruction(ctx, hits) {
   flat(ctx, .09, .09, .82, .82, '#d9c299', 0, '#ede1b8')
   flat(ctx, .19, .24, .54, .48, '#a8926c')
-  box(ctx, .22, .27, .48, .42, 0, 2.9, WALLS.sand)
-  box(ctx, .55, .32, .09, .09, 2.9, 20, ['#d5af61', '#ae893d', '#c4a354'])
-  box(ctx, .44, .31, .45, .11, 21, 2, ['#e3bc6c', '#ae893d', '#c4a354'])
+  box(ctx, .22, .27, .48, .42, 0, 2.9, WALLS.sand, hits)
+  box(ctx, .55, .32, .09, .09, 2.9, 20, ['#d5af61', '#ae893d', '#c4a354'], hits)
+  box(ctx, .44, .31, .45, .11, 21, 2, ['#e3bc6c', '#ae893d', '#c4a354'], hits)
   const [px, py] = project(.82, .36, 21)
   ctx.fillStyle = '#746e58'
   ctx.fillRect(px, py, .8, 8)
+}
+
+function reservedParcel(ctx, phase) {
+  ctx.save()
+  ctx.setLineDash([2.3, 1.6])
+  flat(ctx, .065, .065, .87, .87, '#efe0ab9c', 0, phase.color)
+  ctx.restore()
+}
+
+function projectMarker(ctx, work, scale, expanded) {
+  const { x, y, status } = work
+  const { label, symbol, color } = PROJECT_PHASES[status]
+  const origin = project(x + .5, y + .51, status === 'construction' ? 26 : 8)
+  const name = expanded ? label : symbol
+  ctx.save()
+  ctx.translate(...origin)
+  ctx.scale(1 / scale, 1 / scale)
+  ctx.font = '650 10px system-ui, sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  const width = Math.max(16, ctx.measureText(name).width + 10)
+  ctx.fillStyle = color
+  ctx.strokeStyle = '#f6edcc'
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  ctx.roundRect(-width / 2, -8, width, 16, 4)
+  ctx.fill()
+  ctx.stroke()
+  polygon(ctx, [[-2.5, 7.5], [2.5, 7.5], [0, 11]], color)
+  ctx.fillStyle = '#fff8e8'
+  ctx.fillText(name, 0, .4)
+  ctx.restore()
+  const side = width / (2 * scale)
+  return { x, y, origin, hits: [[[-side, -8 / scale], [side, -8 / scale], [side, 11 / scale], [-side, 11 / scale]]] }
 }
 
 function hallLabel(ctx, x, y, scale) {
@@ -890,7 +964,8 @@ export function createMap(canvas, { onSelect }) {
     const rightSide = [project(SIZE, 0), project(SIZE, SIZE), project(SIZE, SIZE, -12), project(SIZE, 0, -12)]
     polygon(scene, leftSide, '#778b65')
     polygon(scene, rightSide, '#6c825e')
-    const projectTiles = new Set(city.projects?.filter(project => project.status === 'construction').map(project => project.y * SIZE + project.x))
+    const works = city.projects?.filter(work => Object.hasOwn(PROJECT_PHASES, work.status)) ?? []
+    const projectTiles = new Map(works.map(work => [work.y * SIZE + work.x, work]))
     const tint = display.overlay === 'zones'
     const showResources = display.overlay === 'resources'
     const services = display.overlay === 'services' ? serviceCoverage(city) : null
@@ -925,12 +1000,15 @@ export function createMap(canvas, { onSelect }) {
         const index = y * SIZE + x
         const tile = city.tiles[index]
         if (!tile) continue
+        const work = projectTiles.get(index)
         const origin = project(x, y)
         const hits = []
         scene.save()
         scene.translate(...origin)
-        if (projectTiles.has(index)) {
-          drawConstruction(scene)
+        if (work?.status === 'construction') {
+          drawConstruction(scene, hits)
+        } else if (work) {
+          reservedParcel(scene, PROJECT_PHASES[work.status])
         } else if (tile.type !== 'water' && tile.type !== 'road') {
           if (tile.type !== 'grass' && tile.type !== 'park' && tile.type !== 'civicpark') {
             flat(scene, .28, .06, .68, .88, '#283e342a')
@@ -947,6 +1025,14 @@ export function createMap(canvas, { onSelect }) {
       if (hall !== -1) hallLabel(scene, hall % SIZE, Math.floor(hall / SIZE), scale)
     }
     resourceHits = drawResources(scene, city.tiles, scale, showResources, showResources && width >= 620 && scale >= .65)
+    if (display.tool === 'inspect' && !showResources) {
+      let selectedWork
+      for (const work of works) {
+        if (sameTile(work, display.selected)) selectedWork = work
+        else projectedHits.push(projectMarker(scene, work, scale, false))
+      }
+      if (selectedWork) projectedHits.push(projectMarker(scene, selectedWork, scale, true))
+    }
     scene.restore()
   }
 

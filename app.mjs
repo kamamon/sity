@@ -4,6 +4,8 @@ import {
   setTax, scheduleEvent, cancelEvent, eventCost, eventIssue, getEventTypes, buildCost, ZONES, PROJECTS, DEPARTMENTS, EVENTS, CHANNELS, TERMS
 } from "./simulation.mjs";
 import { POLICIES, COMPANIES, setPolicy, negotiateCompany, decideCompany, endCompany, companyIssue } from "./civic.mjs";
+import { ECONOMIC_POLICIES, setEconomicPolicy } from "./economy.mjs";
+import { STATISTIC_VIEWS, renderStatistics, drawTrend } from "./statistics-view.mjs";
 import { createMap } from "./city-map.mjs";
 import { SCENARIOS, RESOURCES, SIZE, createScenarioTiles } from "./scenarios.mjs";
 import { readGame, writeGame } from "./game-saves.mjs";
@@ -26,12 +28,14 @@ const pages = {
   overview: ["都市概要", "dashboard", ""],
   hall: ["市役所・組織", "landmark", "部局の職員数と市税率を調整します。"],
   civic: ["暮らし・企業", "people", "防犯・子育て・医療の施策と企業協定を管理します。"],
+  economics: ["経済政策", "factory", "雇用や産業への支援を選び、市の月額予算に反映します。"],
   contracts: ["契約・決裁", "file", "業者の見積もりを比較し、条件を交渉して起案を決裁します。"],
   outreach: ["広報・イベント", "megaphone", "開催月、規模、告知媒体を決めて、街の催しや広報を計画します。"],
   works: ["公共事業", "hammer", "用地を選んで公共施設を計画し、工事の進捗を確認します。"],
-  reports: ["月次レポート", "chart", "財政の見通しと市政の進捗を確認します。"]
+  statistics: ["都市統計", "chart", "給与・市内総生産・人口動態・財政の現在値と月次推移を確認します。"],
+  reports: ["月次レポート", "file", "財政の見通しと市政の進捗を確認します。"]
 };
-const groups = [["都市", ["overview"]], ["市政", ["hall", "civic", "contracts", "outreach", "works"]], ["記録", ["reports"]]];
+const groups = [["都市", ["overview", "statistics"]], ["市政", ["hall", "civic", "economics", "contracts", "outreach", "works"]], ["記録", ["reports"]]];
 const projectStatus = { estimate: "見積もり", review: "審査中", decision: "決裁待ち", construction: "工事中", complete: "完了", cancelled: "取下げ済み" };
 const reviewableStatuses = ["estimate", "review", "decision"];
 const eventStatus = { scheduled: "予定", complete: "開催済み", cancelled: "中止" };
@@ -57,6 +61,12 @@ let modal = null;
 let toastTimer;
 let eventDraft = null;
 let civicTab = "safety";
+let statisticsView = "economy";
+let statisticField = "averageSalary";
+let statisticRange = 12;
+let contractFilter = "all";
+let projectCategory = "all";
+let eventFilter = "all";
 
 const dialog = $("#dialog");
 const map = createMap($("#city-map"), { onSelect: useTile });
@@ -159,6 +169,7 @@ function render() {
   const focus = document.activeElement;
   const activeNav = focus?.matches("#navigation a") ? focus.hash : null;
   const subpageFocus = focus?.matches("#subpage button[data-action]") ? { ...focus.dataset } : null;
+  const subpageInput = focus?.matches("#subpage select[id]") ? focus.id : null;
   $("#breadcrumb").textContent = pages[page][0];
   $("#city-date").textContent = dateLabel(city.month);
   $("#navigation").innerHTML = groups.map(([label, items]) =>
@@ -175,6 +186,7 @@ function render() {
   } else {
     renderPage(metrics);
     if (page === "outreach") updateEventPreview();
+    if (subpageInput) document.getElementById(subpageInput)?.focus({ preventScroll: true });
     if (subpageFocus) {
       const replacement = [...document.querySelectorAll("#subpage button[data-action]")].find((button) =>
         Object.entries(subpageFocus).every(([key, value]) => button.dataset[key] === value)
@@ -339,8 +351,21 @@ function options(catalog, selectedKey) {
 
 function renderPage(metrics) {
   const [title, , description] = pages[page];
-  const content = { hall: hallPage, civic: civicPage, contracts: contractsPage, outreach: outreachPage, works: worksPage, reports: reportsPage };
+  const content = {
+    hall: hallPage, civic: civicPage, economics: economicPolicyPage, contracts: contractsPage,
+    outreach: outreachPage, works: worksPage, reports: reportsPage, statistics: statisticsPage
+  };
   $("#subpage").innerHTML = `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div></div>` + content[page](metrics);
+  if (page === "statistics") drawStatisticsTrend();
+}
+
+function statisticsPage(metrics) {
+  return renderStatistics(city, metrics, { view: statisticsView, field: statisticField, range: statisticRange }) +
+    `<div class="row-actions section-heading">${action("経済政策を調整", "navigate", 'data-page="economics"')}${action("暮らしの施策を調整", "navigate", 'data-page="civic"')}</div>`;
+}
+
+function drawStatisticsTrend() {
+  drawTrend($(".trend-canvas"), city.economy.history.slice(-statisticRange), statisticField);
 }
 
 function hallPage(metrics) {
@@ -351,6 +376,7 @@ function hallPage(metrics) {
   }
   return `<section class="card sub-card"><h2>税務・財政</h2><p>税率を上げると市税収入が増え、市民満足度と転入に影響します。</p>
     <form id="tax-form"><div class="form-grid"><label class="field">市税率（%）<input name="rate" type="number" min="4" max="16" step="1" value="${city.tax}" required></label><div>${detail("翌月の収入見込", money(metrics.income))}${detail("翌月の支出見込", money(metrics.expenses))}</div></div><button class="button primary" type="submit">税率を反映</button></form></section>
+    <div class="row-actions section-heading">${action("経済政策と予算", "navigate", 'data-page="economics"')}${action("財政の月次データ", "statistics-view", 'data-view="finance"')}</div>
     <h2 class="section-heading">部局と職員配置</h2>
     <p class="quiet staff-summary">月間の審査枠 ${metrics.reviewCapacity} 件・工事監督枠 ${metrics.constructionCapacity} 件・人件費 ${money(metrics.payroll)}</p>
     ${[...sections].map(([label, departments]) => `<h3 class="department-heading">${label}</h3>
@@ -360,6 +386,37 @@ function hallPage(metrics) {
           <p class="department-effect">${getDepartmentMetrics(city, key, metrics)}</p>
           <div class="staff-controls">${action(icon("minus"), "staff", `data-dept="${key}" data-delta="-1" aria-label="${item.label}の職員を1人減らす" ${staff <= 1 ? "disabled" : ""}`)}<strong>${staff} 人</strong>${action(icon("plus"), "staff", `data-dept="${key}" data-delta="1" aria-label="${item.label}の職員を1人増やす" ${staff >= 12 ? "disabled" : ""}`)}</div></section>`;
       }).join("")}</div>`).join("")}`;
+}
+
+function economicPolicyPage(metrics) {
+  const economy = metrics.economy;
+  return `<div class="analysis-summary">
+    <div class="card analysis-kpi"><span>経済政策の月額費用</span><strong>${money(economy.policyCosts)}</strong><p>翌月の支出見込に含みます</p></div>
+    <div class="card analysis-kpi"><span>翌月収支見込</span><strong>${signed(metrics.balance)} 万円</strong><p>政策を適用すると更新されます</p></div>
+    <div class="card analysis-kpi"><span>政策で生まれた雇用枠</span><strong>${format(economy.addedJobs)} 人</strong><p>就業の状況は都市統計で確認できます</p></div>
+  </div>
+  <div class="budget-grid">${Object.entries(ECONOMIC_POLICIES).map(([key, item]) => {
+    const current = city.economy.policies[key];
+    const level = item.levels[current];
+    return `<section class="card sub-card policy-card"><h2>${item.label}</h2><p>${item.description}</p>
+      <p class="department-effect">実施中 ${level.label} · 月額 ${money(level.cost)}</p>
+      <form class="policy-controls" data-economic-policy="${key}"><label class="field">実施水準<select name="level">${item.levels.map((choice, index) =>
+        `<option value="${index}" ${index === current ? "selected" : ""}>${choice.label} · ${money(choice.cost)} / 月</option>`
+      ).join("")}</select></label><button type="submit" class="button primary">適用</button><p class="quiet policy-preview">${level.description}</p>
+      <p class="quiet budget-impact" aria-live="polite"></p></form></section>`;
+  }).join("")}</div>
+  <div class="row-actions section-heading">${action("経済・雇用の統計を開く", "statistics-view", 'data-view="economy"')}</div>`;
+}
+
+function showEconomicImpact(form, level) {
+  const key = form.dataset.economicPolicy;
+  const current = getMetrics(city);
+  const economy = { ...city.economy, policies: { ...city.economy.policies, [key]: level } };
+  const projected = getMetrics({ ...city, economy });
+  form.querySelector(".budget-impact").textContent =
+    "変更後の試算 · 翌月収支 " + signed(projected.balance) + " 万円（" + signed(projected.balance - current.balance) +
+    " 万円） · GDP月額 " + signed(projected.economy.monthlyGDP - current.economy.monthlyGDP) +
+    " 万円 · 雇用枠 " + signed(projected.economy.localJobs - current.economy.localJobs) + " 人";
 }
 
 const civicTabs = { safety: "防犯", families: "子育て", health: "医療", business: "企業協定" };
@@ -376,9 +433,10 @@ function civicPage({ civic }) {
   const count = (key) => last?.[key] == null ? "集計前" : format(last[key]) + (key === "incidents" ? " 件" : " 人");
   const summaries = {
     safety: [["防犯・安心度", civic.safetyScore + " / 100"], ["通報見込（年・千人あたり）", civic.crimeRate + " 件"], ["直近月の通報", count("incidents")]],
-    families: [["保育枠 / 利用希望", civic.childcareCapacity + " / " + civic.childcareDemand + " 人"], ["出生率（年・千人あたり）", civic.birthRate + " 人"], ["直近月の出生", count("births")]],
+    families: [["保育枠 / 利用希望", civic.childcareCapacity + " / " + civic.childcareDemand + " 人"], ["普通出生率（年・千人あたり）", civic.birthRate + "‰"], ["直近月の出生", count("births")], ["家庭への支援", civic.familySupport + " / 100"]],
     health: [["月間診療枠 / 需要", civic.medicalCapacity + " / " + civic.medicalDemand + " 件"], ["医療の充足率", civic.medicalCoverage + "%"], ["直近月の死亡", count("deaths")]],
-    business: [["協定による雇用", format(civic.companyJobs) + " 人"], ["月間協定収入", money(civic.companyRevenue)], ["月間協定支出", money(civic.companyCosts)]]
+    business: [["協定による雇用", format(civic.companyJobs) + " 人"], ["月間協定収入", money(civic.companyRevenue)], ["月間協定支出", money(civic.companyCosts)],
+      ["協定による来訪者推計", format(civic.companyVisitors) + " 人 / 月"], ["協定による環境負荷（対策前）", format(civic.companyPollution) + " pt"]]
   };
   const tabs = `<div class="civic-tabs" role="group" aria-label="市政分野">${Object.entries(civicTabs).map(([key, label]) =>
     action(label, "civic-tab", `data-tab="${key}" aria-pressed="${key === civicTab}"`, key === civicTab ? "primary" : "secondary")
@@ -405,9 +463,16 @@ function civicPage({ civic }) {
 
 function contractsPage() {
   const order = ["decision", "estimate", "review", "construction", "complete", "cancelled"];
-  const ordered = [...city.projects].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
+  const ordered = city.projects.filter((project) => contractFilter === "all" || contractFilter === project.status)
+    .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
   return `<section class="card sub-card"><h2>契約手続き</h2><p>見積もり・交渉 → 部局審査 → 市長決裁 → 工事 → 供用開始</p></section>
-    <h2 class="section-heading">契約台帳</h2><div class="stack">${ordered.map((project) => projectRow(project)).join("") || '<p class="empty">公共事業で用地を選ぶと、契約案件が追加されます。</p>'}</div>`;
+    <h2 class="section-heading">契約台帳</h2>${filterSelect("contract-filter", "進捗", projectStatus, contractFilter)}
+    <div class="stack">${ordered.map((project) => projectRow(project, true)).join("") || '<p class="empty">条件に合う契約案件がありません。</p>'}</div>`;
+}
+
+function filterSelect(id, label, entries, selected) {
+  const choices = Object.fromEntries(Object.entries({ all: "すべて", ...entries }).map(([key, name]) => [key, { label: name }]));
+  return `<div class="analysis-toolbar list-filter"><label class="field">${label}<select id="${id}">${options(choices, selected)}</select></label></div>`;
 }
 
 function outreachPage(metrics) {
@@ -425,10 +490,11 @@ function outreachPage(metrics) {
       <label class="field">規模<select name="scale"><option value="1">小規模</option><option value="2" ${eventDraft?.scale === "2" ? "selected" : ""}>中規模</option><option value="3" ${eventDraft?.scale === "3" ? "selected" : ""}>大規模</option></select></label>
     </div><p class="quiet" id="event-preview"></p><button class="button primary" type="submit">開催を予約</button></form></section>
     <section class="card sub-card"><h2>告知媒体</h2>${Object.values(CHANNELS).map((item) => detail(item.label, money(item.cost)) + `<p>${item.description}</p>`).join("")}</section></div>
-    <h2 class="section-heading">開催カレンダー</h2><div class="stack">${[...city.events].sort((a, b) => a.month - b.month).map((event) =>
+    <h2 class="section-heading">開催カレンダー</h2>${filterSelect("event-filter", "開催状況", eventStatus, eventFilter)}
+    <div class="stack">${city.events.filter((event) => eventFilter === "all" || event.status === eventFilter).sort((a, b) => a.month - b.month).map((event) =>
       `<article class="card project-row"><div><h3>${EVENTS[event.type].label}</h3><p class="quiet">${dateLabel(event.month)} · ${CHANNELS[event.channel].label} · ${money(event.cost)}${event.attendance == null ? "" : " · 参加 " + format(event.attendance) + " 人"}</p>
-      ${event.result ? `<p class="quiet">開催収入 ${money(event.result.receipts)} · 満足度 ${signed(event.result.approval)} pt · 住宅需要 ${signed(event.result.residential)} ／ 商業需要 ${signed(event.result.commercial)}</p>` : ""}</div><div class="row-actions">${badge(event.status, eventStatus)}${event.status === "scheduled" ? action("中止", "event-cancel", `data-id="${event.id}"`) : ""}</div></article>`
-    ).join("") || '<p class="empty">開催予定はありません。</p>'}</div>`;
+      ${event.result ? `<p class="quiet">開催収入 ${money(event.result.receipts)} · 満足度 ${signed(event.result.approval)} pt · 住宅需要 ${signed(event.result.residential)} ／ 商業需要 ${signed(event.result.commercial)}${event.result.industrial ? " ／ 産業需要 " + signed(event.result.industrial) : ""}</p>` : ""}</div><div class="row-actions">${badge(event.status, eventStatus)}${event.status === "scheduled" ? action("中止", "event-cancel", `data-id="${event.id}"`) : ""}</div></article>`
+    ).join("") || '<p class="empty">条件に合う催しはありません。</p>'}</div>`;
 }
 
 function updateEventPreview() {
@@ -453,8 +519,12 @@ function updateEventPreview() {
 }
 
 function worksPage() {
-  return `<div class="sub-grid">${Object.entries(PROJECTS).map(([key, item]) =>
-    `<section class="card sub-card"><h2>${item.label}</h2><p>${item.description}</p>${detail("参考事業費", money(item.cost))}${detail("標準工期", item.months + " か月")}${action("地図で用地を選ぶ " + icon("arrow-right"), "site", `data-tool="${key}"`)}</section>`
+  const categories = Object.fromEntries(Object.values(PROJECTS).map(({ category }) => [category, category]));
+  return `${filterSelect("project-category", "施設の分野", categories, projectCategory)}
+    <div class="sub-grid">${Object.entries(PROJECTS).filter(([, item]) => projectCategory === "all" || projectCategory === item.category).map(([key, item]) =>
+    `<section class="card sub-card"><h2>${item.label}</h2><p>${item.description}</p>${detail("担当課", DEPARTMENTS[item.department].label)}
+      ${detail("参考事業費", money(item.cost))}${detail("標準工期", item.months + " か月")}${detail("標準維持費 / 月", money(item.upkeep))}
+      ${item.placement ? `<p class="quiet">${item.placement}</p>` : ""}${action("地図で用地を選ぶ " + icon("arrow-right"), "site", `data-tool="${key}"`)}</section>`
   ).join("")}</div>
     <h2 class="section-heading">事業の進捗</h2><div class="stack">${city.projects.map((project) => projectRow(project, true)).join("") || '<p class="empty">計画中の公共事業はありません。</p>'}</div>`;
 }
@@ -472,13 +542,14 @@ function reportsPage(metrics) {
     <section class="card sub-card"><h2>財政の見通し</h2><p>${dateLabel(city.month)}時点</p>
     ${detail("市の資金", money(city.funds))}${detail("翌月収入見込", money(metrics.income))}${detail("翌月支出見込", money(metrics.expenses))}${detail("翌月収支見込", signed(metrics.balance) + " 万円")}
     ${metrics.resourceSites ? detail("収入に含まれる地域産業収入", money(metrics.resourceIncome)) : ""}
-    ${detail("施策の月額費用", money(metrics.civic.policyCosts))}
+    ${detail("暮らしの施策費用 / 月", money(metrics.civic.policyCosts))}
+    ${detail("経済政策の費用 / 月", money(metrics.economy.policyCosts))}
     ${detail("協定の月額収支", signed(metrics.civic.companyRevenue - metrics.civic.companyCosts) + " 万円")}
     ${city.previousMonth ? detail("直近の月次処理による資金増減", signed(city.lastBalance) + " 万円") : ""}</section>
     <section class="card sub-card"><h2>市政の目標</h2><p>${completed ? "すべての目標を達成しました。引き続き市を発展させられます。" : "人口・満足度・公共事業の目標を達成しましょう。"}</p>${goals.map(([label, done, value]) => detail(label, (done ? "達成 · " : "") + value)).join("")}${detail("市内の雇用枠", format(metrics.jobs) + " 人")}${detail("公共サービス", metrics.service + "%")}${detail("災害への備え", metrics.preparedness + "%")}</section>
     </div><section class="card sub-card" style="margin-top: 14px"><h2>人口動態と通報</h2>
       ${counts ? civicSummary([["出生", format(counts.births) + " 人"], ["死亡", format(counts.deaths) + " 人"], ["自然増減", signed(counts.naturalChange) + " 人"], ["通報", format(counts.incidents) + " 件"]]) : '<p>月を進めると集計されます。</p>'}
-      ${action("暮らし・企業の施策へ", "navigate", 'data-page="civic"')}</section>
+      <div class="row-actions section-heading">${action("暮らし・企業の施策へ", "navigate", 'data-page="civic"')}${action("人口動態を詳しく見る", "statistics-view", 'data-view="population"')}</div></section>
     <section class="card sub-card" style="margin-top: 14px"><h2>市政記録</h2>${activity(30)}</section>`;
 }
 
@@ -536,7 +607,10 @@ function companyDialog(id) {
     const effects = [
       offer.medicalSlots ? "月間診療枠 +" + offer.medicalSlots + " 件" : "",
       offer.childcareSlots ? "保育枠 +" + offer.childcareSlots + " 人" : "",
-      offer.safetySupport ? "防犯・安心度 +" + offer.safetySupport + " pt" : ""
+      offer.safetySupport ? "防犯・安心度 +" + offer.safetySupport + " pt" : "",
+      offer.visitors ? "来訪者 +" + offer.visitors + " 人 / 月" : "",
+      offer.pollution ? "環境負荷 +" + offer.pollution + " pt" : "",
+      offer.familySupport ? "家庭への支援 +" + offer.familySupport + " pt" : ""
     ].filter(Boolean);
     return `<span>${offer.description}</span><small>初期費用 ${money(offer.signingCost)} · 雇用 ${offer.jobs} 人</small>
       <small>月額支出 ${money(offer.monthlyCost)} · 月額収入 ${money(offer.monthlyRevenue)}</small>
@@ -584,6 +658,7 @@ function renderDialog() {
         `<button type="button" class="bid-card" data-action="bid" ${idAttribute} data-bid="${index}" aria-pressed="${index === item.bidIndex}"><b>${bid.name}</b><span>${money(bid.cost)}</span><small>工期 ${bid.months} か月 · 品質 ${bid.quality}</small></button>`
       ).join("")}</div><form id="term-form" ${idAttribute}><label class="field">交渉する条件<select name="term">${options(TERMS, item.term)}</select></label><p class="quiet" id="term-preview">${TERMS[item.term].description}</p><button class="button secondary" type="submit">条件を提示する</button></form>` : ""}
       <h3 class="section-heading">契約条件</h3>${detail("業者", quote.name)}${detail("契約額", money(quote.cost))}${detail("工期と品質", quote.months + " か月 · " + quote.quality + " / 100")}
+      ${quote.warrantyMonths ? detail("維持保証", quote.warrantyMonths + " か月 · 維持費の25%を軽減") : ""}
       <div class="dialog-feedback" role="alert"></div>
       <div class="row-actions">${item.status === "estimate" ? action("部局に審査を依頼", "review", idAttribute, "primary") : ""}${item.status === "decision" ?
         action("承認して契約", "approve", idAttribute, "primary") + action("差し戻す", "return", idAttribute) : ""}${editable ?
@@ -637,6 +712,13 @@ const actions = {
     setMenu(open, !open);
   },
   navigate: ({ page: next }) => navigate(next),
+  "statistics-view": ({ view }) => {
+    if (view !== statisticsView) {
+      statisticsView = view;
+      statisticField = Object.keys(STATISTIC_VIEWS[view].fields)[0];
+    }
+    navigate("statistics");
+  },
   scenarios: () => openModal("scenarios"),
   "switch-scenario": ({ id }) => switchScenario(id),
   close: () => dialog.close(),
@@ -728,6 +810,8 @@ document.addEventListener("submit", (event) => {
     change(negotiateCompany(city, form.dataset.id, Number(values.get("offer"))));
   } else if (form.dataset.policy) {
     change(setPolicy(city, form.dataset.policy, Number(values.get("level"))), "施策を更新しました。");
+  } else if (form.dataset.economicPolicy) {
+    change(setEconomicPolicy(city, form.dataset.economicPolicy, Number(values.get("level"))), "経済政策と月額の予算を更新しました。");
   } else if (form.id === "event-form") {
     const { type, channel, offset, scale } = Object.fromEntries(values);
     change(scheduleEvent(city, { type, channel, offset: Number(offset), scale: Number(scale) }), "開催を予約しました。", () => { eventDraft = null; });
@@ -735,7 +819,23 @@ document.addEventListener("submit", (event) => {
 });
 
 document.addEventListener("change", (event) => {
-  if (event.target.id === "map-overlay") {
+  const { id, value, form } = event.target;
+  if (id === "trend-field") {
+    statisticField = value;
+    render();
+  } else if (id === "trend-range") {
+    statisticRange = Number(value);
+    render();
+  } else if (id === "contract-filter") {
+    contractFilter = value;
+    render();
+  } else if (id === "project-category") {
+    projectCategory = value;
+    render();
+  } else if (id === "event-filter") {
+    eventFilter = value;
+    render();
+  } else if (id === "map-overlay") {
     overlay = event.target.value;
     renderMap();
   } else if (event.target.form?.id === "term-form") {
@@ -744,9 +844,10 @@ document.addEventListener("change", (event) => {
     eventDraft = Object.fromEntries(new FormData(event.target.form));
     if (event.target.name === "type") delete eventDraft.offset;
     updateEventPreview();
-  } else if (event.target.form?.dataset.policy) {
-    const policy = POLICIES[event.target.form.dataset.policy];
-    event.target.form.querySelector(".policy-preview").textContent = policy.levels[Number(event.target.value)].description;
+  } else if (form?.dataset.policy || form?.dataset.economicPolicy) {
+    const policy = form.dataset.policy ? POLICIES[form.dataset.policy] : ECONOMIC_POLICIES[form.dataset.economicPolicy];
+    form.querySelector(".policy-preview").textContent = policy.levels[Number(value)].description;
+    if (form.dataset.economicPolicy) showEconomicImpact(form, Number(value));
   }
 });
 
@@ -757,6 +858,9 @@ document.addEventListener("keydown", (event) => {
 window.addEventListener("hashchange", () => {
   const next = location.hash.slice(1);
   if (next !== page) navigate(next);
+});
+window.addEventListener("resize", () => {
+  if (page === "statistics") drawStatisticsTrend();
 });
 
 navigate(location.hash.slice(1));

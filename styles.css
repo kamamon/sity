@@ -63,7 +63,7 @@ svg { width: 20px; height: 20px; display: block; flex: none; }
 .button.secondary:hover { background: #edf4ed; border-color: #c5d6c8; }
 .button.danger { background: #fff7f3; border-color: #efdad2; color: #934a3d; }
 .button.danger:hover { background: #fbe8df; }
-.nav-toggle, .compact-map-switch, .mobile-nav-backdrop, .topbar-city, .map-touch-tip { display: none; }
+.nav-toggle, .compact-map-switch, .compact-statistics-link, .mobile-nav-backdrop, .topbar-city, .map-touch-tip { display: none; }
 main { padding: 24px 29px 40px; max-width: 1700px; margin: 0 auto; }
 .page-heading { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 19px; }
 .eyebrow { display: flex; align-items: center; gap: 6px; color: #50735e; font-weight: 800; font-size: 10px; letter-spacing: .1em; margin-bottom: 5px; }
@@ -282,6 +282,132 @@ dialog .dialog-feedback:empty { display: none; }
 .policy-controls .field { flex: 1 1 125px; min-width: 0; }
 .policy-controls .button { margin-top: 0; }
 .company-card .row-actions { margin-top: auto; padding-top: 12px; }
+
+.analysis-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.analysis-tabs [aria-pressed="true"], .analysis-tabs [aria-selected="true"] {
+  border-color: #7ca386;
+  background: #e4efe1;
+  color: #235339;
+}
+.analysis-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.analysis-kpi {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  background: #f7faf5;
+  border: 1px solid #dfe8db;
+  border-radius: 8px;
+  padding: 11px 13px;
+  color: #4d6758;
+  font-size: 11px;
+}
+.analysis-kpi strong {
+  color: #24533c;
+  font: 800 clamp(16px, 2.2vw, 24px)/1.38 var(--number);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.analysis-kpi small { color: var(--muted); font-size: 10px; line-height: 1.45; }
+.analysis-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 10px;
+  margin: 10px 0;
+}
+.analysis-toolbar select { max-width: 100%; }
+.analysis-toolbar > .field { flex: 0 1 180px; min-width: 0; }
+.analysis-toolbar .button { margin-top: 0; }
+.analysis-grid, .budget-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  gap: 12px;
+}
+.analysis-panel { min-width: 0; padding: 14px; }
+.analysis-panel + .analysis-panel { margin-top: 12px; }
+.analysis-grid > .analysis-panel, .budget-grid > .analysis-panel { margin-top: 0; }
+.analysis-panel figure { margin: 0; }
+.analysis-panel > h2 { margin-bottom: 8px; }
+.trend-canvas {
+  display: block;
+  width: 100%;
+  height: clamp(190px, 23vw, 270px);
+  margin-top: 9px;
+  background: #fbfcfa;
+  border: 1px solid #e6ede3;
+  border-radius: 8px;
+}
+.dataset-scroll {
+  max-width: 100%;
+  max-height: min(53vh, 34rem);
+  margin-top: 8px;
+  overflow: auto;
+  border: 1px solid #dce5d9;
+  border-radius: 8px;
+  scrollbar-width: thin;
+}
+.dataset-scroll:focus-visible { outline: 2px solid #528b63; outline-offset: 2px; }
+.dataset-scroll table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  color: #314b3d;
+  background: #fff;
+  font-size: 12px;
+}
+.dataset-scroll caption { padding: 8px 10px; text-align: left; color: var(--muted); }
+.dataset-scroll :is(th, td) {
+  max-width: 22rem;
+  padding: 7px 10px;
+  text-align: left;
+  line-height: 1.5;
+  border-bottom: 1px solid #edf1eb;
+  overflow-wrap: anywhere;
+}
+.dataset-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  color: #355745;
+  background: #edf4eb;
+  border-bottom-color: #dce5da;
+  white-space: nowrap;
+}
+.dataset-scroll tbody tr { background: #fff; }
+.dataset-scroll tbody tr:nth-child(even) { background: #f8faf7; }
+.dataset-scroll tbody tr:last-child :is(th, td) { border-bottom: 0; }
+.dataset-scroll :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  border-right: 1px solid #e3ebe0;
+}
+.dataset-scroll thead th:first-child { z-index: 3; }
+.dataset-scroll tbody :is(th, td):first-child { z-index: 1; background: inherit; }
+.dataset-scroll :is(.numeric, [data-align="number"]) { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.metric-definition {
+  margin: 8px 0;
+  padding: 8px 10px;
+  color: #4b6757;
+  background: #f4f8f1;
+  border-left: 3px solid #8eb393;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.metric-definition summary { color: #385a48; cursor: pointer; font-weight: 700; }
+.metric-definition dt { font-weight: 750; }
+.metric-definition dd { margin: 1px 0 7px; }
 @media (max-width: 960px) {
   .scenario-card { grid-template-columns: 92px minmax(0, 1fr); }
 }
@@ -378,6 +504,10 @@ dialog .dialog-feedback:empty { display: none; }
   .project-row .button { font-size: 10px; padding: 5px 8px; }
   .scenario-grid { grid-template-columns: minmax(0, 1fr); }
   .scenario-card { grid-template-columns: 95px minmax(0, 1fr); min-height: 94px; }
+  .analysis-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .analysis-kpi, .analysis-panel { padding: 10px; }
+  .analysis-tabs .button { padding-inline: 9px; }
+  .dataset-scroll :is(th, td) { padding-inline: 8px; }
 }
 
 @media (pointer: coarse) {
@@ -387,6 +517,7 @@ dialog .dialog-feedback:empty { display: none; }
 @media (max-width: 1100px) and (max-height: 580px) and (orientation: landscape) {
   .app-shell { --landscape-metrics: 40px; }
   .topbar-city { display: block; white-space: nowrap; color: #244e39; font-size: 14px; font-weight: 800; }
+  .compact-statistics-link { display: inline-flex; gap: 4px; min-width: 44px; padding: 6px; }
   .breadcrumb { gap: 7px; }
   .breadcrumb strong { padding-left: 7px; border-left: 1px solid var(--line); }
   main { padding: 0 max(7px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(7px, env(safe-area-inset-left)); }
@@ -444,6 +575,7 @@ dialog .dialog-feedback:empty { display: none; }
   .tile-summary span { display: block; margin-top: 2px; }
   .map-play-controls .legend { order: 3; padding: 6px; border-block: 1px solid var(--line); gap: 4px 8px; }
   .map-touch-tip { padding: 4px 6px 7px; }
+  .trend-canvas { height: clamp(155px, 45dvh, 210px); }
 }
 
 #company-form fieldset { min-width: 0; margin: 10px 0 0; padding: 0; border: 0; }
@@ -456,4 +588,19 @@ dialog .dialog-feedback:empty { display: none; }
 @media (max-width: 1100px) and (max-height: 580px) and (orientation: landscape) {
   .map-play-controls > * { flex-shrink: 0; }
   .map-play-controls .has-pending { order: -1; border-top: 0; border-bottom: 1px solid var(--line); }
+}
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.analysis-grid, .metric-definition { margin-top: 12px; }
+.trend-figure figcaption, .analysis-empty { margin: 7px 0; color: var(--muted); font-size: 12px; }
+.policy-controls .policy-preview, .policy-controls .budget-impact { flex: 0 0 100%; margin: 0; }
+.policy-controls .budget-impact:empty { display: none; }
+.policy-controls .budget-impact { padding: 6px 8px; background: #edf4e9; color: #355745; border-radius: 6px; }
+
+@media (max-width: 1100px) and (max-height: 580px) and (orientation: landscape) {
+  .subpage:has(.analysis-tabs) .page-heading { margin-bottom: 8px; }
+  .subpage:has(.analysis-tabs) h1 { font-size: 22px; }
+  .subpage:has(.analysis-tabs) .page-heading p { display: none; }
+  .analysis-tabs, .analysis-summary { margin-bottom: 8px; }
+  .analysis-kpi { padding: 7px 10px; gap: 2px; }
 }
