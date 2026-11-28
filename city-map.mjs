@@ -1,0 +1,681 @@
+import { SIZE, serviceCoverage } from './simulation.mjs'
+
+const HALF_WIDTH = 23
+const HALF_HEIGHT = 11.5
+const MAP_WIDTH = SIZE * HALF_WIDTH * 2
+const MAP_HEIGHT = SIZE * HALF_HEIGHT * 2
+
+const GRASS = ['#a9bd91', '#adbf96', '#a6ba8d', '#b1c39b', '#a4b88b', '#b4c69c']
+const WATER = ['#6da9aa', '#72acad', '#70abad', '#75b0af', '#6da6a6', '#76adae']
+const ZONE_COLORS = {
+  residential: '#49a278', commercial: '#428eae', industrial: '#c08841',
+  park: '#779b4d', civicpark: '#779b4d', cityhall: '#eee2b4',
+  clinic: '#a45b64', transit: '#4b799b', resilience: '#7a6886',
+}
+const WALLS = {
+  chalk: ['#f1e7cf', '#c4b9a2', '#ded1b5'],
+  stone: ['#dfd8be', '#a8ad9e', '#c6c6af'],
+  sand: ['#e6d4ad', '#b7a17c', '#d0bb92'],
+  brick: ['#ceab93', '#aa806a', '#bd957a'],
+  blue: ['#aebfc0', '#617e82', '#88a2a3'],
+  teal: ['#98b1a4', '#53766c', '#719788'],
+  lavender: ['#c1b9b8', '#858d96', '#a9a9b0'],
+}
+const ROOFS = {
+  clay: ['#9b7764', '#8c6554', '#b08971'],
+  green: ['#739079', '#516f5a', '#88a184'],
+  grey: ['#829394', '#637579', '#a0acab'],
+}
+
+function hash(x, y, salt = 0) {
+  const bits = Math.imul(x + 19, 73856093) ^ Math.imul(y + 21, 19349663) ^ Math.imul(salt + 7, 83492791)
+  return ((bits ^ (bits >>> 11)) >>> 0) / 4294967296
+}
+
+function pick(values, random) {
+  return values[Math.floor(random * values.length)]
+}
+
+function project(x, y, z = 0) {
+  return [(x - y) * HALF_WIDTH, (x + y) * HALF_HEIGHT - z]
+}
+
+function polygon(ctx, points, fill, stroke, lineWidth = 1) {
+  ctx.beginPath()
+  ctx.moveTo(...points[0])
+  for (let i = 1; i < points.length; i++) ctx.lineTo(...points[i])
+  ctx.closePath()
+  if (fill) {
+    ctx.fillStyle = fill
+    ctx.fill()
+  }
+  if (stroke) {
+    ctx.strokeStyle = stroke
+    ctx.lineWidth = lineWidth
+    ctx.stroke()
+  }
+}
+
+function flat(ctx, x, y, w, d, fill, z = 0, stroke) {
+  polygon(ctx, [project(x, y, z), project(x + w, y, z), project(x + w, y + d, z), project(x, y + d, z)], fill, stroke, 0.6)
+}
+
+function line(ctx, ax, ay, bx, by, color, width = 1, z = 0) {
+  ctx.beginPath()
+  ctx.moveTo(...project(ax, ay, z))
+  ctx.lineTo(...project(bx, by, z))
+  ctx.strokeStyle = color
+  ctx.lineWidth = width
+  ctx.stroke()
+}
+
+function dot(ctx, x, y, rx, ry, fill, z = 0) {
+  const [px, py] = project(x, y, z)
+  ctx.beginPath()
+  ctx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2)
+  ctx.fillStyle = fill
+  ctx.fill()
+}
+
+function box(ctx, x, y, w, d, z, height, palette, hits) {
+  const top = [project(x, y, z + height), project(x + w, y, z + height), project(x + w, y + d, z + height), project(x, y + d, z + height)]
+  const far = project(x + w, y, z)
+  const near = project(x + w, y + d, z)
+  const left = project(x, y + d, z)
+  const east = [top[1], far, near, top[2]]
+  const south = [top[3], top[2], near, left]
+  polygon(ctx, east, palette[1])
+  polygon(ctx, south, palette[2])
+  polygon(ctx, top, palette[0])
+  if (hits) hits.push(east, south, top)
+}
+
+function windows(ctx, x, y, w, d, base, height, columns, floors, glass, density = 1) {
+  for (let floor = 0; floor < floors; floor++) {
+    const bottom = base + height * (floor + .29) / floors
+    const top = bottom + Math.min(5.9, height * .53 / floors)
+    for (let col = 0; col < columns; col++) {
+      const start = (col + .26) / columns
+      const end = (col + .77) / columns
+      if ((floor * 3 + col * 7) % 11 < density * 11) {
+        polygon(ctx, [
+          project(x + w * start, y + d, top), project(x + w * end, y + d, top),
+          project(x + w * end, y + d, bottom), project(x + w * start, y + d, bottom),
+        ], glass[0])
+      }
+      if ((floor * 5 + col * 7) % 11 < density * 11) {
+        polygon(ctx, [
+          project(x + w, y + d * start, top), project(x + w, y + d * end, top),
+          project(x + w, y + d * end, bottom), project(x + w, y + d * start, bottom),
+        ], glass[1])
+      }
+    }
+  }
+}
+
+function tree(ctx, x, y, seed, size = 1) {
+  const [px, py] = project(x, y)
+  const height = (7 + seed * 7) * size
+  const radius = (3.3 + seed * 2.2) * size
+  dot(ctx, x + .12, y, radius * 1.38, radius * .47, '#233d3226')
+  ctx.fillStyle = '#807352'
+  ctx.fillRect(px - .65, py - height * .72, 1.3, height * .76)
+  const leaves = seed > .55 ? ['#557454', '#75915e', '#88a374'] : ['#496e5c', '#64886c', '#799779']
+  dot(ctx, x, y, radius, radius * .95, leaves[0], height * .63)
+  dot(ctx, x - .035, y + .01, radius * .85, radius * .78, leaves[1], height * .83)
+  dot(ctx, x - .035, y + .02, radius * .56, radius * .43, leaves[2], height * 1.05)
+}
+
+function roadConnections(city, x, y) {
+  const isRoad = (col, row) => col >= 0 && col < SIZE && row >= 0 && row < SIZE && city.tiles[row * SIZE + col]?.type === 'road'
+  return {
+    north: isRoad(x, y - 1), south: isRoad(x, y + 1),
+    west: isRoad(x - 1, y), east: isRoad(x + 1, y),
+  }
+}
+
+function road(ctx, city, x, y, isBridge) {
+  const { north, south, west, east } = roadConnections(city, x, y)
+  const vertical = north || south
+  const horizontal = west || east || !vertical
+  const connections = Number(north) + Number(south) + Number(west) + Number(east)
+  const curb = '#c1bfb1'
+  const asphalt = hash(x, y, 2) < .5 ? '#646f69' : '#626d68'
+  const fromX = west || !connections ? 0 : .2
+  const toX = east || !connections ? 1 : .8
+  const fromY = north ? 0 : .2
+  const toY = south ? 1 : .8
+  if (horizontal) flat(ctx, fromX, .13, toX - fromX, .74, curb)
+  if (vertical) flat(ctx, .13, fromY, .74, toY - fromY, curb)
+  if (horizontal) flat(ctx, fromX, .235, toX - fromX, .53, asphalt)
+  if (vertical) flat(ctx, .235, fromY, .53, toY - fromY, asphalt)
+  if (horizontal && vertical) {
+    flat(ctx, .235, .235, .53, .53, asphalt)
+    for (const v of [.31, .42, .53, .64]) {
+      if (east) flat(ctx, .82, v, .07, .045, '#e4ddc1')
+      if (south) flat(ctx, v, .82, .045, .07, '#e4ddc1')
+    }
+  } else if (horizontal) {
+    line(ctx, .35, .5, .62, .5, '#e2d8a8', .8)
+  } else {
+    line(ctx, .5, .35, .5, .62, '#e2d8a8', .8)
+  }
+  if (isBridge) {
+    const rails = '#e8debb'
+    for (const side of [.14, .86]) {
+      if (horizontal) {
+        line(ctx, 0, side, 1, side, '#495f5d', 1.9)
+        line(ctx, 0, side, 1, side, rails, 1.35, 3.5)
+        for (const p of [.13, .56, .88]) {
+          const [px, py] = project(p, side)
+          ctx.fillStyle = rails
+          ctx.fillRect(px - .6, py - 3.5, 1.2, 3.5)
+        }
+      } else {
+        line(ctx, side, 0, side, 1, '#495f5d', 1.9)
+        line(ctx, side, 0, side, 1, rails, 1.35, 3.5)
+        for (const p of [.13, .56, .88]) {
+          const [px, py] = project(side, p)
+          ctx.fillStyle = rails
+          ctx.fillRect(px - .6, py - 3.5, 1.2, 3.5)
+        }
+      }
+    }
+  }
+}
+
+function drawWater(ctx, city, x, y) {
+  const isWater = (col, row) => {
+    const tile = col >= 0 && col < SIZE && row >= 0 && row < SIZE ? city.tiles[row * SIZE + col] : null
+    return !tile || tile.type === 'water' || tile.terrain === 'water'
+  }
+  const shore = '#bad1b1'
+  if (!isWater(x - 1, y)) line(ctx, .025, 0, .025, 1, shore, 2)
+  if (!isWater(x + 1, y)) line(ctx, .975, 0, .975, 1, shore, 2)
+  if (!isWater(x, y - 1)) line(ctx, 0, .025, 1, .025, shore, 2)
+  if (!isWater(x, y + 1)) line(ctx, 0, .975, 1, .975, shore, 2)
+  const ripple = hash(x, y, 5)
+  if (ripple < .64) line(ctx, .09 + ripple, .24, .28 + ripple, .24, '#c4e0d47d', .65)
+  if (ripple > .24) line(ctx, .42, .62, .77, .62, '#c4e0d479', .65)
+}
+
+function garden(ctx, x, y, civic) {
+  flat(ctx, .05, .05, .9, .9, '#93ac76', 0, '#ced1a9')
+  flat(ctx, .42, .07, .16, .86, '#d8cbb0')
+  flat(ctx, .07, .42, .86, .16, '#d8cbb0')
+  tree(ctx, .21, .21, hash(x, y, 11), .95)
+  tree(ctx, .76, .23, hash(x, y, 12), 1.1)
+  tree(ctx, .22, .73, hash(x, y, 13), .88)
+  if (civic) {
+    dot(ctx, .53, .54, 5, 2.5, '#dedbc1')
+    dot(ctx, .53, .54, 3.65, 1.75, '#7ab3ae', .6)
+    dot(ctx, .53, .54, 1.4, .95, '#e2e6cf', 2.6)
+  } else {
+    box(ctx, .71, .71, .13, .12, 0, 1.6, ['#ad8f68', '#896f53', '#9c7d5b'])
+  }
+}
+
+function house(ctx, x, y, w, d, height, walls, roof, hits) {
+  box(ctx, x, y, w, d, 0, height, walls, hits)
+  windows(ctx, x, y, w, d, 0, height, 2, height >= 13 ? 2 : 1, ['#7a8c81', '#587177'])
+  const frontLeft = project(x - .025, y + d + .025, height)
+  const backLeft = project(x - .025, y - .025, height)
+  const frontRight = project(x + w + .025, y + d + .025, height)
+  const ridgeFront = project(x + w / 2, y + d + .025, height + 4.5)
+  const ridgeBack = project(x + w / 2, y - .025, height + 4.5)
+  const backRight = project(x + w + .025, y - .025, height)
+  const front = [frontLeft, ridgeFront, frontRight]
+  const right = [frontRight, ridgeFront, ridgeBack, backRight]
+  const top = [frontLeft, ridgeFront, ridgeBack, backLeft]
+  polygon(ctx, front, roof[1])
+  polygon(ctx, right, roof[0])
+  polygon(ctx, top, roof[2])
+  hits.push(front, right, top)
+}
+
+function residential(ctx, seed, level, hits) {
+  const wall = pick([WALLS.chalk, WALLS.stone, WALLS.sand, WALLS.brick], seed)
+  flat(ctx, .09, .09, .82, .82, '#aeb9a0')
+  flat(ctx, .62, .09, .12, .82, '#d4c7a5')
+  if (level > 2 || (level >= 2 && seed > .55)) {
+    flat(ctx, .09, .09, .72, .72, '#d1c8ad')
+    const height = level * 8 + 3
+    box(ctx, .16, .16, .64, .64, 0, height, wall, hits)
+    windows(ctx, .16, .16, .64, .64, 1, height - 3, 3, level + 1, ['#879d94', '#6e8984'], .88)
+    box(ctx, .27, .25, .22, .2, height, 3.8, WALLS.stone, hits)
+    tree(ctx, .84, .88, seed, .64)
+  } else {
+    house(ctx, .15, .16, .45, .42, 8 + seed * 6, wall, pick(Object.values(ROOFS), seed), hits)
+    if (seed < .51) {
+      house(ctx, .2, .65, .35, .24, 5.3, WALLS.chalk, ROOFS.grey, hits)
+    }
+    tree(ctx, .78, .72, seed, .76)
+  }
+}
+
+function commercial(ctx, seed, level, hits) {
+  const walls = pick([WALLS.blue, WALLS.teal, WALLS.lavender, WALLS.stone], seed)
+  const tower = level > 1 || seed > .81
+  const height = tower ? 17 + level * 9 + seed * 11 : 13 + seed * 8
+  flat(ctx, .04, .04, .92, .92, '#c2c2ab')
+  if (tower) {
+    box(ctx, .11, .12, .76, .72, 0, 5.8, WALLS.stone, hits)
+    box(ctx, .18, .19, .61, .58, 5.8, height, walls, hits)
+    windows(ctx, .18, .19, .61, .58, 6.6, height - 2.7, 3, 2 + level * 2, ['#648783', '#415f66'], .94)
+    flat(ctx, .235, .24, .485, .47, '#e1ded35e', height + 5.8)
+    box(ctx, .26, .29, .27, .26, height + 5.8, 4 + seed * 3, WALLS.stone, hits)
+    if (seed > .43) {
+      const [px, py] = project(.39, .42, height + 11)
+      ctx.fillStyle = '#48645e'
+      ctx.fillRect(px, py - 6, 1, 6)
+    }
+  } else {
+    box(ctx, .11, .15, .74, .64, 0, height, walls, hits)
+    windows(ctx, .11, .15, .74, .64, 0, height, 3, 2, ['#71918c', '#59777a'])
+    flat(ctx, .19, .22, .57, .46, '#d6dbcc', height)
+    const awning = pick(['#b7836c', '#c1a46e', '#6b9385'], seed)
+    flat(ctx, .12, .79, .7, .13, awning, 4.4)
+  }
+}
+
+function industrial(ctx, seed, level, hits) {
+  flat(ctx, .025, .025, .95, .95, '#b0b0a0')
+  flat(ctx, .62, .03, .31, .91, '#9d9e8d')
+  const walls = pick([WALLS.sand, WALLS.brick, WALLS.stone], seed)
+  const roof = pick([ROOFS.grey, ROOFS.clay, ROOFS.green], seed)
+  const height = 6 + level * 3
+  box(ctx, .09, .12, .63, .66, 0, height, walls, hits)
+  windows(ctx, .09, .12, .63, .66, 0, height, 3, 1, ['#7e8879', '#616f69'])
+  for (const y of [.155, .355, .555]) {
+    box(ctx, .11, y, .59, .174, height, 3.4, roof, hits)
+    line(ctx, .11, y + .06, .7, y + .06, '#c1c4b680', .7, height + 3.45)
+  }
+  if (seed > .42) {
+    box(ctx, .72, .27, .115, .115, 0, 19 + level * 3, WALLS.brick, hits)
+    box(ctx, .709, .259, .137, .137, 17 + level * 3, 2.7, ['#ad8a76', '#7d6d61', '#8f7566'], hits)
+  } else {
+    box(ctx, .76, .63, .12, .25, 0, 3.3, WALLS.blue, hits)
+  }
+}
+
+function publicBuilding(ctx, type, hits) {
+  flat(ctx, .045, .035, .91, .93, '#d8ccb0', 0, '#e4dabd')
+  if (type === 'cityhall') {
+    box(ctx, .12, .18, .76, .63, 0, 4, WALLS.stone, hits)
+    box(ctx, .16, .21, .68, .49, 4, 14, WALLS.chalk, hits)
+    windows(ctx, .16, .21, .68, .49, 4.7, 12.1, 4, 3, ['#6e8f86', '#526e6d'])
+    box(ctx, .29, .29, .43, .32, 18, 9.4, WALLS.chalk, hits)
+    windows(ctx, .29, .29, .43, .32, 18.3, 8, 3, 2, ['#6e8f86', '#526e6d'])
+    box(ctx, .39, .34, .2, .18, 27.4, 4.3, WALLS.teal, hits)
+    flat(ctx, .39, .68, .2, .17, '#81978b', 8)
+    flat(ctx, .39, .76, .2, .095, '#d5c7a7', 2)
+    const [px, py] = project(.48, .43, 31.7)
+    ctx.fillStyle = '#6e7d6d'
+    ctx.fillRect(px, py - 10, 1, 10)
+    polygon(ctx, [[px + 1, py - 10], [px + 9, py - 9], [px + 8, py - 5], [px + 1, py - 6]], '#b78266')
+    tree(ctx, .18, .86, .5, .64)
+    tree(ctx, .82, .87, .8, .62)
+  } else {
+    const palette = type === 'clinic' ? WALLS.chalk : type === 'transit' ? WALLS.blue : WALLS.stone
+    box(ctx, .14, .15, .68, .64, 0, 13, palette, hits)
+    windows(ctx, .14, .15, .68, .64, 1, 10, 4, 2, ['#6e8f86', '#526e6d'])
+    box(ctx, .23, .22, .5, .45, 13, 2, palette, hits)
+    if (type === 'clinic') {
+      flat(ctx, .42, .33, .11, .25, '#b76563', 15)
+      flat(ctx, .35, .4, .25, .11, '#b76563', 15)
+    } else {
+      flat(ctx, .28, .27, .4, .35, '#78978d', 15)
+      if (type === 'transit') box(ctx, .23, .78, .52, .12, 0, 3.4, WALLS.chalk, hits)
+    }
+  }
+}
+
+function landFeatures(ctx, x, y) {
+  const seed = hash(x, y, 3)
+  if (seed < .29) {
+    tree(ctx, .32 + seed, .27 + seed * 1.12, hash(x, y, 17), .54 + seed)
+    if (seed < .145) tree(ctx, .69, .63, hash(x, y, 27), .62)
+  } else if (seed < .83) {
+    dot(ctx, .22 + seed * .55, .24 + (1 - seed) * .71, 2.6, .85, '#dce1b473')
+  }
+}
+
+function assetAt(ctx, tile, x, y, hits) {
+  const seed = hash(x, y, 4)
+  const level = Math.max(1, tile.level)
+  if (tile.type === 'residential') residential(ctx, seed, level, hits)
+  if (tile.type === 'commercial') commercial(ctx, seed, level, hits)
+  if (tile.type === 'industrial') industrial(ctx, seed, level, hits)
+  if (tile.type === 'park' || tile.type === 'civicpark') garden(ctx, x, y, tile.type === 'civicpark')
+  if (tile.type === 'cityhall' || tile.type === 'clinic' || tile.type === 'transit' || tile.type === 'resilience') {
+    publicBuilding(ctx, tile.type, hits)
+  }
+  if (tile.type === 'grass') landFeatures(ctx, x, y)
+}
+
+function drawConstruction(ctx) {
+  flat(ctx, .09, .09, .82, .82, '#d9c299', 0, '#ede1b8')
+  flat(ctx, .19, .24, .54, .48, '#a8926c')
+  box(ctx, .22, .27, .48, .42, 0, 2.9, WALLS.sand)
+  box(ctx, .55, .32, .09, .09, 2.9, 20, ['#d5af61', '#ae893d', '#c4a354'])
+  box(ctx, .44, .31, .45, .11, 21, 2, ['#e3bc6c', '#ae893d', '#c4a354'])
+  const [px, py] = project(.82, .36, 21)
+  ctx.fillStyle = '#746e58'
+  ctx.fillRect(px, py, .8, 8)
+}
+
+function hallLabel(ctx, x, y, scale) {
+  const [px, py] = project(x + .48, y + .43, 45)
+  ctx.save()
+  ctx.translate(px, py)
+  ctx.scale(1 / scale, 1 / scale)
+  ctx.fillStyle = '#f5f4e8'
+  ctx.strokeStyle = '#526a56'
+  ctx.lineWidth = .8
+  ctx.beginPath()
+  ctx.roundRect(-24, -21, 48, 18, 4)
+  ctx.fill()
+  ctx.stroke()
+  polygon(ctx, [[-2.5, -3.5], [2.5, -3.5], [0, 1]], '#526a56')
+  ctx.font = '600 10px system-ui, sans-serif'
+  ctx.fillStyle = '#344f3a'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText('市役所', 0, -11.5)
+  ctx.restore()
+}
+
+function paintBase(ctx, width, height) {
+  const sky = ctx.createLinearGradient(0, 0, 0, height)
+  sky.addColorStop(0, '#e8ece0')
+  sky.addColorStop(1, '#dfe7d7')
+  ctx.fillStyle = sky
+  ctx.fillRect(0, 0, width, height)
+  ctx.fillStyle = '#74876c17'
+  for (let y = 12; y < height; y += 17) {
+    for (let x = 12; x < width; x += 17) ctx.fillRect(x, y, 1, 1)
+  }
+}
+
+function pointInPolygon(x, y, points) {
+  let inside = false
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const [xi, yi] = points[i]
+    const [xj, yj] = points[j]
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside
+  }
+  return inside
+}
+
+function sameTile(a, b) {
+  return a === b || (a && b && a.x === b.x && a.y === b.y)
+}
+
+export function createMap(canvas, { onSelect }) {
+  const ctx = canvas.getContext('2d')
+  const backdrop = document.createElement('canvas')
+  const scene = backdrop.getContext('2d')
+  let city
+  let display = {}
+  let width = 1
+  let height = 1
+  let dpr = 1
+  let scale = 1
+  let centerX = 0
+  let centerY = 0
+  let zoomFactor = 1
+  let shiftX = 0
+  let shiftY = 0
+  let projectedHits = []
+  let hover = null
+  let cursor = null
+  let drag = null
+  let needsScene = true
+  let frame = 0
+
+  canvas.tabIndex = 0
+  canvas.setAttribute('aria-label', 'みなと市の地図。矢印キーで区画を選び、Enterで決定。')
+  if (!canvas.title) canvas.title = '地図はドラッグで移動、矢印キーで区画を選択できます'
+  canvas.style.touchAction = 'none'
+
+  function measure() {
+    const rect = canvas.getBoundingClientRect()
+    width = Math.max(1, rect.width)
+    height = Math.max(1, rect.height)
+    dpr = Math.min(2, window.devicePixelRatio || 1)
+    const pixelWidth = Math.round(width * dpr)
+    const pixelHeight = Math.round(height * dpr)
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+      canvas.width = pixelWidth
+      canvas.height = pixelHeight
+      backdrop.width = pixelWidth
+      backdrop.height = pixelHeight
+    }
+    const pad = width >= 560 ? 26 : 10
+    scale = Math.min((width - pad * 2) / MAP_WIDTH, (height - 65) / MAP_HEIGHT) * zoomFactor
+    scale = Math.max(.08, scale)
+    centerX = width / 2 + shiftX
+    centerY = height / 2 - MAP_HEIGHT * scale / 2 + 9 + shiftY
+  }
+
+  function world(ctx) {
+    ctx.translate(centerX, centerY)
+    ctx.scale(scale, scale)
+  }
+
+  function drawScene() {
+    scene.setTransform(dpr, 0, 0, dpr, 0, 0)
+    paintBase(scene, width, height)
+    projectedHits = []
+    if (!city) return
+    scene.save()
+    world(scene)
+    const shadow = [project(0, 0, -13), project(SIZE, 0, -13), project(SIZE, SIZE, -13), project(0, SIZE, -13)]
+    scene.save()
+    scene.shadowColor = '#3d574140'
+    scene.shadowBlur = 18 * scale
+    scene.shadowOffsetY = 8 * scale
+    polygon(scene, shadow, '#829273')
+    scene.restore()
+    const leftSide = [project(0, SIZE), project(SIZE, SIZE), project(SIZE, SIZE, -12), project(0, SIZE, -12)]
+    const rightSide = [project(SIZE, 0), project(SIZE, SIZE), project(SIZE, SIZE, -12), project(SIZE, 0, -12)]
+    polygon(scene, leftSide, '#778b65')
+    polygon(scene, rightSide, '#6c825e')
+    const projectTiles = new Set(city.projects?.filter(project => project.status === 'construction').map(project => project.y * SIZE + project.x))
+    const tint = display.overlay === 'zones'
+    const services = display.overlay === 'services' ? serviceCoverage(city) : null
+    const showGrid = display.tool !== 'inspect'
+
+    for (let y = 0; y < SIZE; y++) {
+      for (let x = 0; x < SIZE; x++) {
+        const index = y * SIZE + x
+        const tile = city.tiles[index]
+        if (!tile) continue
+        const isWater = tile.type === 'water' || tile.terrain === 'water'
+        scene.save()
+        scene.translate(...project(x, y))
+        flat(scene, 0, 0, 1, 1, pick(isWater ? WATER : GRASS, hash(x, y)))
+        if (isWater) drawWater(scene, city, x, y)
+        if (tile.type === 'road') road(scene, city, x, y, isWater)
+        if (tint && ZONE_COLORS[tile.type]) flat(scene, .02, .02, .96, .96, ZONE_COLORS[tile.type] + 'a6')
+        if (services && !isWater && tile.type !== 'road') {
+          const coverage = services[index]
+          const shade = coverage >= 55 ? '#36886496' : coverage >= 43 ? '#d6b7549c' : '#ad795f83'
+          flat(scene, .02, .02, .96, .96, shade)
+        }
+        if (showGrid && !isWater && tile.type !== 'road') flat(scene, 0, 0, 1, 1, null, 0, '#687d5950')
+        scene.restore()
+      }
+    }
+
+    for (let depth = 0; depth <= (SIZE - 1) * 2; depth++) {
+      for (let x = Math.max(0, depth - SIZE + 1); x <= Math.min(depth, SIZE - 1); x++) {
+        const y = depth - x
+        const index = y * SIZE + x
+        const tile = city.tiles[index]
+        if (!tile) continue
+        const origin = project(x, y)
+        const hits = []
+        scene.save()
+        scene.translate(...origin)
+        if (projectTiles.has(index)) {
+          drawConstruction(scene)
+        } else if (tile.type !== 'water' && tile.type !== 'road') {
+          if (tile.type !== 'grass' && tile.type !== 'park' && tile.type !== 'civicpark') {
+            flat(scene, .28, .06, .68, .88, '#283e342a')
+          }
+          assetAt(scene, tile, x, y, hits)
+        }
+        if (tint && ZONE_COLORS[tile.type]) flat(scene, .04, .77, .17, .17, ZONE_COLORS[tile.type], 0, '#f2efda')
+        scene.restore()
+        if (hits.length) projectedHits.push({ x, y, origin, hits })
+      }
+    }
+    if (width > 450 && display.tool === 'inspect') {
+      const hall = city.tiles.findIndex(tile => tile.type === 'cityhall')
+      if (hall !== -1) hallLabel(scene, hall % SIZE, Math.floor(hall / SIZE), scale)
+    }
+    scene.restore()
+  }
+
+  function outline(tile, fill, stroke, lineWidth) {
+    if (!tile) return
+    const { x, y } = tile
+    polygon(ctx, [project(x, y), project(x + 1, y), project(x + 1, y + 1), project(x, y + 1)], fill, stroke, lineWidth / scale)
+  }
+
+  function draw() {
+    frame = 0
+    if (needsScene) {
+      needsScene = false
+      measure()
+      drawScene()
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.drawImage(backdrop, 0, 0)
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.save()
+    world(ctx)
+    outline(display.selected, '#f5e39d55', '#f9edb3', 2)
+    if (!sameTile(hover, display.selected)) outline(hover, '#ffffff34', '#f8f6dc', 1.4)
+    outline(cursor, '#f8f6dc3d', '#31583e', 2.1)
+    ctx.restore()
+  }
+
+  function requestDraw(rebuild = false) {
+    needsScene ||= rebuild
+    if (!frame) frame = window.requestAnimationFrame(draw)
+  }
+
+  function tileFromEvent(event, useBuildings) {
+    const rect = canvas.getBoundingClientRect()
+    const sx = (event.clientX - rect.left - centerX) / scale
+    const sy = (event.clientY - rect.top - centerY) / scale
+    if (useBuildings) {
+      for (let i = projectedHits.length - 1; i >= 0; i--) {
+        const { x, y, origin, hits } = projectedHits[i]
+        if (hits.some(polygon => pointInPolygon(sx - origin[0], sy - origin[1], polygon))) return { x, y }
+      }
+    }
+    const x = Math.floor((sx / HALF_WIDTH + sy / HALF_HEIGHT) / 2)
+    const y = Math.floor((sy / HALF_HEIGHT - sx / HALF_WIDTH) / 2)
+    return x >= 0 && y >= 0 && x < SIZE && y < SIZE ? { x, y } : null
+  }
+
+  function pan(dx, dy) {
+    const boundX = width * Math.max(.55, zoomFactor / 2)
+    const boundY = height * Math.max(.55, zoomFactor / 2)
+    shiftX = Math.min(boundX, Math.max(-boundX, shiftX + dx))
+    shiftY = Math.min(boundY, Math.max(-boundY, shiftY + dy))
+    requestDraw(true)
+  }
+
+  canvas.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || drag) return
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, active: false }
+    cursor = null
+    canvas.setPointerCapture(event.pointerId)
+  })
+  canvas.addEventListener('pointermove', event => {
+    if (drag?.id === event.pointerId) {
+      const dx = event.clientX - drag.x
+      const dy = event.clientY - drag.y
+      if (!drag.active && Math.hypot(dx, dy) < 5) return
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, active: true }
+      hover = null
+      canvas.style.cursor = 'grabbing'
+      pan(dx, dy)
+      return
+    }
+    if (drag || !city) return
+    const tile = tileFromEvent(event, display.tool === 'inspect')
+    if (!sameTile(tile, hover)) {
+      hover = tile
+      requestDraw()
+    }
+  })
+  canvas.addEventListener('pointerup', event => {
+    if (drag?.id !== event.pointerId) return
+    if (!drag.active && city) {
+      const tile = tileFromEvent(event, display.tool === 'inspect')
+      if (tile) onSelect(tile.x, tile.y)
+    }
+    drag = null
+    canvas.style.cursor = display.tool === 'inspect' ? 'grab' : 'crosshair'
+  })
+  canvas.addEventListener('lostpointercapture', () => {
+    drag = null
+    canvas.style.cursor = display.tool === 'inspect' ? 'grab' : 'crosshair'
+  })
+  canvas.addEventListener('pointerleave', () => {
+    hover = null
+    requestDraw()
+  })
+  canvas.addEventListener('keydown', event => {
+    const arrows = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }
+    if (!city || (!arrows[event.key] && event.key !== 'Enter' && event.key !== ' ')) return
+    event.preventDefault()
+    cursor ??= display.selected ?? { x: 7, y: 8 }
+    if (arrows[event.key]) {
+      const [dx, dy] = arrows[event.key]
+      cursor = {
+        x: Math.max(0, Math.min(SIZE - 1, cursor.x + dx)),
+        y: Math.max(0, Math.min(SIZE - 1, cursor.y + dy)),
+      }
+      const [px, py] = project(cursor.x + .5, cursor.y + .5)
+      const sx = centerX + px * scale
+      const sy = centerY + py * scale
+      pan(Math.min(width - 28, Math.max(28, sx)) - sx, Math.min(height - 28, Math.max(28, sy)) - sy)
+    } else {
+      onSelect(cursor.x, cursor.y)
+    }
+    requestDraw()
+  })
+  canvas.addEventListener('blur', () => {
+    cursor = null
+    requestDraw()
+  })
+
+  const resize = new ResizeObserver(() => requestDraw(true))
+  resize.observe(canvas)
+
+  return {
+    render(nextCity, options = {}) {
+      city = nextCity
+      display = { tool: 'inspect', overlay: 'normal', ...options }
+      if (!drag) canvas.style.cursor = display.tool === 'inspect' ? 'grab' : 'crosshair'
+      requestDraw(true)
+    },
+    zoom(delta) {
+      zoomFactor = Math.min(2.7, Math.max(.68, zoomFactor * 1.18 ** delta))
+      pan(0, 0)
+    },
+    resetView() {
+      zoomFactor = 1
+      shiftX = 0
+      shiftY = 0
+      requestDraw(true)
+    },
+    pan,
+  }
+}
