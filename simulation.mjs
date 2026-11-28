@@ -1,4 +1,5 @@
 import { createScenarioTiles, RESOURCES, SCENARIOS, SIZE } from './scenarios.mjs'
+import { createCivicState, migrateCivicState, civicMetrics, advanceCivicMonth } from './civic.mjs'
 
 export { SIZE }
 
@@ -17,27 +18,32 @@ export const PROJECTS = {
   clinic: { label: '地域診療所', cost: 5200, months: 4, department: 'health', description: '周辺地区の医療サービスを充実させ、市民満足度を高めます。' },
   transit: { label: '交通結節点', cost: 6800, months: 5, department: 'transport', description: '交通の利便性を高め、通勤と商業の需要を伸ばします。' },
   resilience: { label: '防災拠点', cost: 4200, months: 3, department: 'crisis', description: '周辺地区の防災サービスを強化し、市民満足度を高めます。' },
+  policestation: { label: '防犯活動拠点', cost: 3900, months: 3, department: 'safety', description: '自治会・防犯ボランティアと都道府県警察の連携を支え、見守り活動の拠点を整備します。' },
+  daycare: { label: '認定こども園', cost: 4600, months: 4, department: 'families', description: '子育て支援の受け皿を広げ、働きながら育児を続けやすくします。' },
+  hospital: { label: '地域医療センター', cost: 7900, months: 5, department: 'health', description: '診療と救急の受け皿を広げ、医療のひっ迫と住民の市外への通院負担を軽減します。' },
 }
 
 export const DEPARTMENTS = {
-  finance: { label: '財政課', group: '行政運営', description: '契約前の予算審査を担当し、庁内経費を節減します。', salary: 64, staff: 2 },
-  contracts: { label: '契約検査課', group: '行政運営', description: '入札・契約条件と成果物を確認し、月々の審査件数を支えます。', salary: 58, staff: 2 },
-  personnel: { label: '人事課', group: '行政運営', description: '人員配置を見直し、職員の月給総額を抑えます。', salary: 45, staff: 1 },
-  planning: { label: '都市計画課', group: '都市整備', description: '土地利用を調整します。配置が手厚いほど発展する街区が増えます。', salary: 69, staff: 2 },
-  roads: { label: '道路課', group: '都市整備', description: '道路の補修費を抑え、公共工事の現場を管理します。', salary: 40, staff: 3 },
-  publicbuildings: { label: '公共建築課', group: '都市整備', description: '施工を監督し、道路課と合わせて同時に進められる公共工事の数を増やします。', salary: 43, staff: 1 },
-  parks: { label: '公園緑地課', group: '都市整備', description: '公園整備の審査を担い、既存の公園から受ける生活サービスを高めます。', salary: 32, staff: 1 },
-  transport: { label: '交通政策課', group: '都市整備', description: '公共交通事業の審査を担い、交通結節点から受ける住宅・商業への効果を高めます。', salary: 35, staff: 1 },
-  environment: { label: '環境課', group: '暮らし・安全', description: '産業地区や採掘場による住環境の悪化を抑え、水源の保全費を活かします。', salary: 38, staff: 1 },
-  health: { label: '医療政策課', group: '暮らし・安全', description: '地域診療所の事業を審査し、各街区の生活サービスを高めます。', salary: 50, staff: 1 },
-  crisis: { label: '防災政策課', group: '暮らし・安全', description: '防災拠点の整備を進め、拠点周辺の防災サービスと災害への備えを改善します。', salary: 38, staff: 1 },
-  pr: { label: '広報課', group: '広報・産業', description: '市報や広告が届く範囲を広げ、催しの集客・周知の効果を高めます。', salary: 45, staff: 1 },
-  tourism: { label: '観光振興課', group: '広報・産業', description: '開催できる催しの数を増やし、集客や景勝地の収益を伸ばします。', salary: 44, staff: 2 },
-  industry: { label: '産業振興課', group: '広報・産業', description: '工場の雇用を増やし、鉱産資源の活用収入を伸ばします。', salary: 42, staff: 1 },
-  agriculture: { label: '農政課', group: '広報・産業', description: '農地の生産性を上げ、産地市場の収益を伸ばします。', salary: 39, staff: 1 },
-  heritage: { label: '世界遺産課', group: '広報・産業', description: '遺構の保存・公開を支援し、遺産施設の収益を伸ばします。', salary: 34, staff: 1 },
-  port: { label: '港湾計画課', group: '広報・産業', description: '港湾地区の活用を支援し、埠頭の収益を伸ばします。', salary: 36, staff: 1 },
-  logistics: { label: '物流戦略課', group: '広報・産業', description: '貨物輸送を誘致し、物流拠点の収益を伸ばします。', salary: 33, staff: 1 },
+  finance: { label: '財政課', group: '行政運営', description: '契約前の予算審査を担当し、庁内経費を節減します。', salary: 61, staff: 2 },
+  contracts: { label: '契約検査課', group: '行政運営', description: '入札・契約条件と成果物を確認し、月々の審査件数を支えます。', salary: 55, staff: 2 },
+  personnel: { label: '人事課', group: '行政運営', description: '人員配置を見直し、職員の月給総額を抑えます。', salary: 42, staff: 1 },
+  planning: { label: '都市計画課', group: '都市整備', description: '土地利用を調整します。配置が手厚いほど発展する街区が増えます。', salary: 66, staff: 2 },
+  roads: { label: '道路課', group: '都市整備', description: '道路の補修費を抑え、公共工事の現場を管理します。', salary: 37, staff: 3 },
+  publicbuildings: { label: '公共建築課', group: '都市整備', description: '施工を監督し、道路課と合わせて同時に進められる公共工事の数を増やします。', salary: 40, staff: 1 },
+  parks: { label: '公園緑地課', group: '都市整備', description: '公園整備の審査を担い、既存の公園から受ける生活サービスを高めます。', salary: 29, staff: 1 },
+  transport: { label: '交通政策課', group: '都市整備', description: '公共交通事業の審査を担い、交通結節点から受ける住宅・商業への効果を高めます。', salary: 32, staff: 1 },
+  environment: { label: '環境課', group: '暮らし・安全', description: '産業地区や採掘場による住環境の悪化を抑え、水源の保全費を活かします。', salary: 35, staff: 1 },
+  health: { label: '医療政策課', group: '暮らし・安全', description: '地域診療所の事業を審査し、各街区の生活サービスを高めます。', salary: 47, staff: 1 },
+  crisis: { label: '防災政策課', group: '暮らし・安全', description: '防災拠点の整備を進め、拠点周辺の防災サービスと災害への備えを改善します。', salary: 35, staff: 1 },
+  safety: { label: 'くらし安全課', group: '暮らし・安全', description: '都道府県警察や自治会と連携し、防犯啓発と地域の見守りを進めます。', salary: 36, staff: 1 },
+  families: { label: '子育て支援課', group: '暮らし・安全', description: '保育施設と子育て支援を担当し、出生や子育て世帯の定住を後押しします。', salary: 36, staff: 1 },
+  pr: { label: '広報課', group: '広報・産業', description: '市報や広告が届く範囲を広げ、催しの集客・周知の効果を高めます。', salary: 42, staff: 1 },
+  tourism: { label: '観光振興課', group: '広報・産業', description: '開催できる催しの数を増やし、集客や景勝地の収益を伸ばします。', salary: 41, staff: 2 },
+  industry: { label: '産業振興課', group: '広報・産業', description: '工場の雇用を増やし、鉱産資源の活用収入を伸ばします。', salary: 39, staff: 1 },
+  agriculture: { label: '農政課', group: '広報・産業', description: '農地の生産性を上げ、産地市場の収益を伸ばします。', salary: 36, staff: 1 },
+  heritage: { label: '世界遺産課', group: '広報・産業', description: '遺構の保存・公開を支援し、遺産施設の収益を伸ばします。', salary: 31, staff: 1 },
+  port: { label: '港湾計画課', group: '広報・産業', description: '港湾地区の活用を支援し、埠頭の収益を伸ばします。', salary: 33, staff: 1 },
+  logistics: { label: '物流戦略課', group: '広報・産業', description: '貨物輸送を誘致し、物流拠点の収益を伸ばします。', salary: 30, staff: 1 },
 }
 
 const resourceEconomy = {
@@ -55,9 +61,19 @@ export const RESOURCE_OPERATIONS = Object.fromEntries(
 )
 
 export const EVENTS = {
-  festival: { label: '市民まつり', cost: 1400, description: '市民同士の交流を促し、満足度と来訪者を増やします。', approval: 6, attendance: 430 },
-  market: { label: '地産マルシェ', cost: 940, description: '地域の店舗を支援し、商業需要と来訪者を増やします。', approval: 4, attendance: 310 },
-  campaign: { label: '移住・定住キャンペーン', cost: 780, description: 'まちの魅力を伝え、住宅への入居を促します。', approval: 2, attendance: 180 },
+  festival: { label: '市民まつり', category: '地域交流', cost: 1400, description: '市民同士の交流を促し、満足度と来訪者を増やします。', approval: 6, attendance: 430 },
+  market: { label: '地産マルシェ', category: '産業振興', cost: 940, description: '地域の店舗を支援し、商業需要と来訪者を増やします。農業拠点があると収入が増えます。', approval: 4, attendance: 310, commercial: 18, market: true },
+  campaign: { label: '移住・定住キャンペーン', category: '広報', cost: 780, description: 'まちの魅力を伝え、住宅への入居を促します。', approval: 2, attendance: 180, residential: 29 },
+  sakura: { label: '桜まつり', category: '観光・地域交流', months: [3, 4], cost: 1260, description: '桜の季節に公園を会場に催します。市民公園があると参加者が増えます。', approval: 6, attendance: 510, commercial: 13, venue: 'park' },
+  bondance: { label: '盆踊り大会', category: '地域交流', months: [7, 8], cost: 1120, description: '夏の地域交流行事です。参加を通じて市民満足度が上がります。', approval: 8, attendance: 460, residential: 10 },
+  fireworks: { label: '水辺の花火大会', category: '観光', months: [7, 8, 9], scenarios: ['minato', 'harbor', 'tourism', 'lake'], slots: 2, cost: 3250, description: '水辺に多くの観光客を迎えます。商業需要が大きく伸び、開催枠を2件分使います。', approval: 8, attendance: 1400, commercial: 30 },
+  harvest: { label: '秋の収穫祭', category: '産業振興', months: [9, 10, 11], cost: 1280, description: '地域の農産物や飲食店を紹介します。農業拠点があると出店収入が増えます。', approval: 5, attendance: 430, commercial: 19, market: true },
+  drill: { label: '総合防災訓練', category: '防災', months: [8, 9], cost: 850, description: '避難所の開設と地域の連携を確認します。当月から3か月間、大雨の補修費を抑えます。', approval: 3, attendance: 240, preparedness: 23 },
+  heritage: { label: '文化財の特別公開', category: '文化', months: [4, 10, 11], scenarios: ['heritage'], cost: 1180, description: '保存した史跡を公開し、文化施設と商店への来訪を促します。', approval: 5, attendance: 530, commercial: 25, venue: 'heritage' },
+  port: { label: '港まつり・埠頭見学', category: '産業振興', months: [5, 7], scenarios: ['harbor'], cost: 1370, description: '埠頭を見学し、港と地域産業を知る催しです。稼働中の埠頭が多いほど集客できます。', approval: 5, attendance: 490, commercial: 20, venue: 'port' },
+  family: { label: '子育て支援フェア', category: '子育て', months: [3, 5, 11], cost: 930, description: '保育や相談窓口を紹介し、子育て世帯の定住を後押しします。こども園があると来場が伸びます。', approval: 4, attendance: 210, residential: 25, venue: 'family' },
+  healthfair: { label: '市民健康フェア', category: '医療・健康', months: [6, 10], cost: 1020, description: '保健相談や健診を案内する催しです。地域診療所や医療センターと連携すると参加者が増えます。', approval: 5, attendance: 260, residential: 13, venue: 'health' },
+  jobfair: { label: '地元企業の合同説明会', category: '産業振興', cost: 960, description: '企業と地元の求職者をつなぎ、住宅・商業需要を同時に伸ばします。', approval: 2, attendance: 240, residential: 15, commercial: 14 },
 }
 
 export const CHANNELS = {
@@ -84,8 +100,13 @@ const serviceSources = {
   clinic: { radius: 7, strength: 31 },
   transit: { radius: 6, strength: 23 },
   resilience: { radius: 6, strength: 21 },
+  policestation: { radius: 5, strength: 18 },
+  daycare: { radius: 5, strength: 22 },
+  hospital: { radius: 8, strength: 34 },
 }
-const facilityUpkeep = { civicpark: 102, clinic: 164, transit: 178, resilience: 118 }
+const facilityUpkeep = {
+  civicpark: 102, clinic: 164, transit: 178, resilience: 118, policestation: 126, daycare: 148, hospital: 270,
+}
 
 function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max)
@@ -149,6 +170,7 @@ export function migrateCity(city) {
     ...city,
     scenario: Object.hasOwn(SCENARIOS, city.scenario) ? city.scenario : 'minato',
     departments,
+    civic: migrateCivicState(city.civic),
   }
 }
 
@@ -165,6 +187,7 @@ export function createCity(scenario = 'minato') {
     tiles: createScenarioTiles(scenario),
     projects: [],
     departments: defaultDepartments(),
+    civic: createCivicState(),
     events: [],
     logs: [],
     lastBalance: 0,
@@ -261,7 +284,10 @@ export function getResourceInfo(city, x, y) {
   }
 }
 
-const serviceDepartments = { park: 'parks', civicpark: 'parks', clinic: 'health', transit: 'transport', resilience: 'crisis' }
+const serviceDepartments = {
+  park: 'parks', civicpark: 'parks', clinic: 'health', transit: 'transport', resilience: 'crisis',
+  policestation: 'safety', daycare: 'families', hospital: 'health',
+}
 
 function serviceSourcesFor(city, network) {
   const sources = []
@@ -316,6 +342,7 @@ function activeTileCounts(city, network, sources) {
     serviceTotal: 0, industrialExposure: 0, capacity: 0,
     commercialJobs: 0, industrialJobs: 0, infrastructure: 0,
     roadUpkeep: 0, bridges: 0, resilience: 0,
+    clinics: 0, hospitals: 0, policeStations: 0, daycares: 0,
     festivalsBonus: 0, transitBonus: 0,
     resources: {}, resourceIncome: 0, resourceJobs: 0, resourceSites: 0,
   }
@@ -344,6 +371,10 @@ function activeTileCounts(city, network, sources) {
     if (type === 'civicpark') counts.festivalsBonus += tile.quality ?? 100
     if (type === 'transit') counts.transitBonus += tile.quality ?? 100
     if (type === 'resilience') counts.resilience += tile.quality ?? 100
+    if (type === 'clinic') counts.clinics += 1
+    if (type === 'hospital') counts.hospitals += 1
+    if (type === 'policestation') counts.policeStations += 1
+    if (type === 'daycare') counts.daycares += 1
     if (operation) {
       const output = resourceOutput(city, resource)
       counts.resources[resource] = (counts.resources[resource] ?? 0) + 1
@@ -361,15 +392,22 @@ function citySnapshot(city) {
   const counts = activeTileCounts(city, network, sources)
   const { population, approval, departments, tax, publicity } = city
   const benefits = departmentBenefits(city)
-  const jobs = counts.commercialJobs + counts.industrialJobs + counts.resourceJobs
+  const localJobs = counts.commercialJobs + counts.industrialJobs + counts.resourceJobs
   const service = Math.round(counts.serviceTotal / Math.max(counts.residential.length, 1))
+  const civic = civicMetrics(city, { jobs: localJobs, service, capacity: counts.capacity }, {
+    clinics: counts.clinics,
+    hospitals: counts.hospitals,
+    policeStations: counts.policeStations,
+    daycares: counts.daycares,
+  })
+  const jobs = localJobs + civic.companyJobs
   const grossPayroll = Object.entries(DEPARTMENTS).reduce((sum, [key, option]) => sum + departments[key] * option.salary, 0)
   const payroll = Math.round(grossPayroll * (1 - benefits.payrollSavings))
-  const filledJobs = Math.min(jobs, Math.round(population * 0.6))
-  const income = Math.round((population * 0.132 + filledJobs * 0.066) * tax) + counts.resourceIncome
+  const filledJobs = Math.min(localJobs, Math.round(population * 0.6))
+  const income = Math.round((population * 0.132 + filledJobs * 0.066) * tax) + counts.resourceIncome + civic.monthlyRevenue
   const roadUpkeep = Math.round(counts.roadUpkeep * (1 - benefits.roadSavings))
   const administration = Math.round(190 * (1 - benefits.adminSavings))
-  const expenses = payroll + counts.infrastructure + roadUpkeep + administration
+  const expenses = payroll + counts.infrastructure + roadUpkeep + administration + civic.monthlyCosts
   const transit = counts.transitBonus * departmentBoost(city, 'transport', 0.12)
   const marketBonus = (counts.resources.harbor ?? 0) * 3 + (counts.resources.junction ?? 0) * 4
   const demand = {
@@ -383,11 +421,11 @@ function citySnapshot(city) {
     network,
     metrics: {
       income, expenses, balance: income - expenses, capacity: counts.capacity, jobs, service, demand, payroll,
-      roadUpkeep, administration, ...benefits,
+      roadUpkeep, administration, ...benefits, civic,
       resourceIncome: counts.resourceIncome,
       resourceJobs: counts.resourceJobs,
       resourceSites: counts.resourceSites,
-      preparedness: clamp(departments.crisis * 12 + Math.round(counts.resilience / 3), 0, 100),
+      preparedness: preparednessFor(city, counts.resilience),
       activeProjects: city.projects.filter(project => project.status === 'construction').length,
       pending: city.projects.filter(project => openStatuses.includes(project.status)).length,
     },
@@ -409,8 +447,10 @@ export function getDepartmentMetrics(city, dept, metrics = getMetrics(city)) {
     case 'parks': return `公園のサービス提供力 ${Math.round(departmentBoost(city, dept, 0.1) * 100)}%`
     case 'transport': return `交通結節点の需要効果 ${Math.round(departmentBoost(city, dept, 0.12) * 100)}%`
     case 'environment': return `産業・採掘の環境負荷を最大${Math.min(80, (city.departments.environment - 1) * 9)}%軽減`
-    case 'health': return `職員配置によるサービス基礎点 ＋${city.departments.health * 4}点`
+    case 'health': return `月間診療枠 ${metrics.civic.medicalCapacity}件`
     case 'crisis': return `災害への備え ${metrics.preparedness}%`
+    case 'safety': return `地域の安全度 ${metrics.civic.safetyScore}点`
+    case 'families': return `保育の受入枠 ${metrics.civic.childcareCapacity}人`
     case 'pr': return `告知が届く範囲 ${Math.round(metrics.prReach * 100)}%`
     case 'tourism': return `開催枠 月${metrics.eventCapacity}件、観光施設の収入 ${resourceOutput(city, 'scenic').income}万円／拠点`
     case 'industry': return `産業地区の追加雇用 ＋${(city.departments.industry - 1) * 4}人／地区、鉱山の収入 ${resourceOutput(city, 'ore').income}万円／拠点`
@@ -628,18 +668,48 @@ export function eventCost(type, channel, scale) {
   return Math.round((EVENTS[type].cost + CHANNELS[channel].cost) * (1 + (scale - 1) * 0.55))
 }
 
-export function scheduleEvent(city, { type, channel, offset, scale } = {}) {
+function supportsEvent(city, item) {
+  return !item.scenarios || item.scenarios.includes(city.scenario)
+}
+
+export function getEventTypes(city) {
+  return Object.fromEntries(Object.entries(EVENTS).filter(([, item]) => supportsEvent(city, item)))
+}
+
+export function eventIssue(city, type, offset) {
   if (!Object.hasOwn(EVENTS, type)) return 'イベントの種類を選んでください。'
+  const item = EVENTS[type]
+  if (!supportsEvent(city, item)) return 'この都市では開催できない催しです。'
+  if (!Number.isInteger(offset) || offset < 1 || offset > 12) return '開催時期は翌月から12か月以内で設定してください。'
+  const month = city.month + offset
+  const calendarMonth = (month + 3) % 12 + 1
+  if (item.months && !item.months.includes(calendarMonth)) {
+    return `開催時期は${item.months.map(option => option + '月').join('・')}です。`
+  }
+  const usedSlots = city.events.filter(event => event.status === 'scheduled' && event.month === month)
+    .reduce((total, event) => total + (EVENTS[event.type]?.slots ?? 1), 0)
+  if (usedSlots + (item.slots ?? 1) > departmentBenefits(city).eventCapacity) {
+    return '開催枠が足りません。開催月か広報課・観光振興課の職員数を調整してください。'
+  }
+  return null
+}
+
+export function nextEventOffset(city, type) {
+  for (let offset = 1; offset <= 12; offset += 1) {
+    if (!eventIssue(city, type, offset)) return offset
+  }
+  return null
+}
+
+export function scheduleEvent(city, { type, channel, offset, scale } = {}) {
+  const issue = eventIssue(city, type, offset)
+  if (issue) return issue
   if (!Object.hasOwn(CHANNELS, channel)) return '告知方法を選んでください。'
   if (!Number.isInteger(scale) || scale < 1 || scale > 3) return 'イベントの規模を選んでください。'
-  if (!Number.isInteger(offset) || offset < 1 || offset > 12) return '開催時期は翌月から12か月以内で設定してください。'
-
-  const month = city.month + offset
-  const sameMonth = city.events.filter(event => event.status === 'scheduled' && event.month === month)
-  if (sameMonth.length >= departmentBenefits(city).eventCapacity) return '開催枠が満杯です。開催月か広報課・観光振興課の職員数を調整してください。'
   const cost = eventCost(type, channel, scale)
   if (city.funds < cost) return 'イベントと広告費をまかなう財源が不足しています。'
 
+  const month = city.month + offset
   city.events.push({ id: `E-${String(city.nextEvent).padStart(3, '0')}`, type, channel, scale, month, cost, status: 'scheduled' })
   city.nextEvent += 1
   city.funds -= cost
@@ -691,23 +761,35 @@ function processReviews(city, network, capacity) {
 function processEvents(city, counts, metrics) {
   city.publicity.residential = Math.floor(city.publicity.residential * 0.6)
   city.publicity.commercial = Math.floor(city.publicity.commercial * 0.6)
+  const staff = city.departments.pr + city.departments.tourism
+  const civicpark = counts.festivalsBonus / 100
+  const visitorSites = (counts.resources.scenic ?? 0) + (counts.resources.heritage ?? 0)
+  const visitorBonus = Math.min(0.6, civicpark * 0.2 + visitorSites * 0.07)
+  const venueEffects = {
+    park: civicpark * 0.15,
+    heritage: (counts.resources.heritage ?? 0) * 0.12,
+    port: (counts.resources.harbor ?? 0) * 0.12,
+    family: counts.daycares * 0.14,
+    health: (counts.clinics + counts.hospitals * 2) * 0.1,
+  }
   let eventIncome = 0
   for (const event of city.events) {
     if (event.status !== 'scheduled' || event.month > city.month) continue
     const kind = EVENTS[event.type]
     const channel = CHANNELS[event.channel]
-    const staff = city.departments.pr + city.departments.tourism
-    const civicpark = counts.festivalsBonus / 100
-    const visitorSites = (counts.resources.scenic ?? 0) + (counts.resources.heritage ?? 0)
-    const visitorBonus = Math.min(0.6, civicpark * 0.2 + visitorSites * 0.07)
-    const reach = channel.reach * metrics.prReach * (1 + (event.scale - 1) * 0.42 + visitorBonus)
+    const venueBonus = Math.min(0.45, venueEffects[kind.venue] ?? 0)
+    const reach = channel.reach * metrics.prReach * (1 + (event.scale - 1) * 0.42 + visitorBonus + venueBonus)
     event.status = 'complete'
     event.attendance = Math.round(kind.attendance * reach * (0.84 + staff * 0.055))
-    city.approval = clamp(city.approval + kind.approval + event.scale - 1, 0, 100)
-    city.publicity.residential += Math.round((event.type === 'campaign' ? 29 : 6) * reach)
-    city.publicity.commercial += Math.round((event.type === 'market' ? 18 : 7) * reach)
-    eventIncome += Math.round(event.attendance * 0.19)
-    if (event.type === 'market') eventIncome += (counts.resources.fertile ?? 0) * 40
+    const approval = kind.approval + event.scale - 1
+    const residential = Math.round((kind.residential ?? 6) * reach)
+    const commercial = Math.round((kind.commercial ?? 7) * reach)
+    const receipts = Math.round(event.attendance * 0.19) + (kind.market ? (counts.resources.fertile ?? 0) * 40 : 0)
+    event.result = { approval, residential, commercial, receipts }
+    city.approval = clamp(city.approval + approval, 0, 100)
+    city.publicity.residential += residential
+    city.publicity.commercial += commercial
+    eventIncome += receipts
     log(city, `${kind.label}が終了し、${event.attendance.toLocaleString('ja-JP')}人が参加しました。`, 'event')
   }
   return eventIncome
@@ -725,6 +807,14 @@ function developZones(city, counts, sources, { demand, developmentCapacity }) {
     const developmentSlots = developmentCapacity + Number(demand[type] >= 80)
     for (const index of candidates.slice(0, developmentSlots)) city.tiles[index].level += 1
   }
+}
+
+function preparednessFor(city, resilience) {
+  const drillBonus = city.events.reduce((strongest, event) => {
+    if (event.status !== 'complete' || event.month < city.month - 2) return strongest
+    return Math.max(strongest, EVENTS[event.type]?.preparedness ?? 0)
+  }, 0)
+  return clamp(city.departments.crisis * 12 + Math.round(resilience / 3) + drillBonus, 0, 100)
 }
 
 function seasonalRepair(city, counts, preparedness) {
@@ -751,13 +841,16 @@ export function advanceMonth(city) {
   processConstruction(city, network, metrics.constructionCapacity)
   processReviews(city, network, metrics.reviewCapacity)
   const eventIncome = processEvents(city, counts, metrics)
-  const repairs = seasonalRepair(city, counts, metrics.preparedness)
+  const repairs = seasonalRepair(city, counts, preparednessFor(city, counts.resilience))
   const populationBefore = city.population
   const vacancy = metrics.capacity - city.population
   const effectiveDemand = metrics.demand.residential + city.publicity.residential * 0.48
   const prospectiveGrowth = Math.round((effectiveDemand - 16) * 0.66 + (city.approval - 55) * 0.35)
   const populationChange = vacancy < 0 ? Math.floor(vacancy * 0.48) : Math.min(vacancy, prospectiveGrowth)
-  city.population = Math.max(0, city.population + populationChange)
+  const civicChanges = advanceCivicMonth(city, metrics.civic)
+  city.population = Math.max(0, city.population + populationChange + civicChanges.populationDelta)
+  city.approval = clamp(city.approval + civicChanges.approvalDelta, 0, 100)
+  for (const entry of civicChanges.logs) log(city, entry.text, entry.kind)
   city.lastPopulationChange = city.population - populationBefore
   developZones(city, counts, sources, metrics)
   city.lastBalance = metrics.balance + eventIncome - repairs

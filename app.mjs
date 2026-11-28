@@ -1,8 +1,9 @@
 import {
   createCity, migrateCity, getMetrics, getDepartmentMetrics, getResourceInfo, tileAt, tileIssue, buildTile, advanceMonth,
   createProject, selectBid, negotiate, submitReview, decideProject, cancelProject, changeStaff,
-  setTax, scheduleEvent, cancelEvent, eventCost, buildCost, ZONES, PROJECTS, DEPARTMENTS, EVENTS, CHANNELS, TERMS
+  setTax, scheduleEvent, cancelEvent, eventCost, eventIssue, getEventTypes, buildCost, ZONES, PROJECTS, DEPARTMENTS, EVENTS, CHANNELS, TERMS
 } from "./simulation.mjs";
+import { POLICIES, COMPANIES, setPolicy, negotiateCompany, decideCompany, endCompany, companyIssue } from "./civic.mjs";
 import { createMap } from "./city-map.mjs";
 import { SCENARIOS, RESOURCES, SIZE, createScenarioTiles } from "./scenarios.mjs";
 import { readGame, writeGame } from "./game-saves.mjs";
@@ -24,12 +25,13 @@ const dateLabel = (month) => {
 const pages = {
   overview: ["都市概要", "dashboard", ""],
   hall: ["市役所・組織", "landmark", "部局の職員数と市税率を調整します。"],
+  civic: ["暮らし・企業", "people", "防犯・子育て・医療の施策と企業協定を管理します。"],
   contracts: ["契約・決裁", "file", "業者の見積もりを比較し、条件を交渉して起案を決裁します。"],
   outreach: ["広報・イベント", "megaphone", "開催月、規模、告知媒体を決めて、街の催しや広報を計画します。"],
   works: ["公共事業", "hammer", "用地を選んで公共施設を計画し、工事の進捗を確認します。"],
   reports: ["月次レポート", "chart", "財政の見通しと市政の進捗を確認します。"]
 };
-const groups = [["都市", ["overview"]], ["市政", ["hall", "contracts", "outreach", "works"]], ["記録", ["reports"]]];
+const groups = [["都市", ["overview"]], ["市政", ["hall", "civic", "contracts", "outreach", "works"]], ["記録", ["reports"]]];
 const projectStatus = { estimate: "見積もり", review: "審査中", decision: "決裁待ち", construction: "工事中", complete: "完了", cancelled: "取下げ済み" };
 const reviewableStatuses = ["estimate", "review", "decision"];
 const eventStatus = { scheduled: "予定", complete: "開催済み", cancelled: "中止" };
@@ -49,10 +51,12 @@ let city = game.slots[game.active] ? migrateCity(game.slots[game.active]) : crea
 let page = "overview";
 let activeTool = "inspect";
 let selected = null;
+let pendingTile = null;
 let overlay = "normal";
 let modal = null;
 let toastTimer;
 let eventDraft = null;
+let civicTab = "safety";
 
 const dialog = $("#dialog");
 const map = createMap($("#city-map"), { onSelect: useTile });
@@ -79,6 +83,7 @@ function switchScenario(id) {
   city = game.slots[id] ? migrateCity(game.slots[id]) : createCity(id);
   activeTool = "inspect";
   selected = null;
+  pendingTile = null;
   eventDraft = null;
   overlay = "normal";
   $("#map-overlay").value = overlay;
@@ -115,10 +120,20 @@ function change(error, message, onSuccess) {
 
 function navigate(next) {
   if (!Object.hasOwn(pages, next)) next = "overview";
+  setMenu(false);
+  if (next !== "overview") pendingTile = null;
   if (next !== page) window.scrollTo(0, 0);
   page = next;
-  if (location.hash !== "#" + next) location.hash = next;
+  if (location.hash !== "#" + next) window.history.pushState(null, "", "#" + next);
   render();
+}
+
+function setMenu(open, restoreFocus = false) {
+  const toggle = $("#nav-toggle");
+  if (!toggle || toggle.getAttribute("aria-expanded") === String(open)) return;
+  toggle.setAttribute("aria-expanded", String(open));
+  if (open) $("#navigation a[aria-current='page']")?.focus({ preventScroll: true });
+  if (restoreFocus) toggle.focus({ preventScroll: true });
 }
 
 function heading(title, image, subtitle = "", right = "") {
@@ -136,6 +151,7 @@ function render() {
   const metrics = getMetrics(city);
   const scenario = SCENARIOS[game.active];
   $("#brand-city").textContent = scenario.cityName;
+  $("#topbar-city").textContent = scenario.cityName;
   $("#city-name").textContent = scenario.cityName;
   $("#city-tag").textContent = scenario.tag;
   $("#city-headline").textContent = scenario.headline;
@@ -152,7 +168,7 @@ function render() {
   if (activeNav) {
     [...document.querySelectorAll("#navigation a")].find((link) => link.hash === activeNav)?.focus({ preventScroll: true });
   }
-  $("#overview").hidden = page !== "overview";
+  $("#overview-panel").hidden = page !== "overview";
   $("#subpage").hidden = page === "overview";
   if (page === "overview") {
     renderDashboard(metrics);
@@ -211,6 +227,7 @@ function activity(limit) {
 }
 
 function renderMap() {
+  $("#tile-detail").classList.toggle("has-pending", Boolean(pendingTile));
   const resources = [...new Set(city.tiles.flatMap((tile) => tile.resource ? [tile.resource] : []))];
   $("#resources-option").disabled = resources.length === 0;
   $("#map-legend-zones").hidden = overlay === "services" || overlay === "resources";
@@ -233,7 +250,16 @@ function renderMap() {
     $("#map-tools").querySelector(`[data-tool="${focusedTool}"]`)?.focus({ preventScroll: true });
   }
 
-  if (activeTool in PROJECTS) {
+  if (pendingTile) {
+    const { x, y, type } = pendingTile;
+    const definition = ZONES[type] ?? PROJECTS[type];
+    const issue = tileIssue(city, x, y, type);
+    const cost = type in PROJECTS ? "参考事業費 " + money(definition.cost) : money(buildCost(city, x, y, type));
+    const label = type in PROJECTS ? "起案する" : type === "bulldoze" ? "撤去する" : "整備する";
+    $("#tile-detail").innerHTML = `<div class="tile-summary"><strong>${definition.label}</strong>区画 ${x + 1}–${y + 1} · ${cost}
+      <span>${issue ?? (type in PROJECTS ? "契約・決裁へ進みます。" : "この区画で実行しますか？")}</span></div>
+      <div class="tile-confirm">${action("取消", "cancel-tile")}${action(label, "commit-tile", issue ? "disabled" : "", "primary")}</div>`;
+  } else if (activeTool in PROJECTS) {
     $("#tile-detail").innerHTML = `<span><strong>${PROJECTS[activeTool].label}</strong> 道路に接する空き地を選択</span>${action("用地選定を終了", "tool", 'data-tool="inspect"')}`;
   } else if (selected) {
     const tile = tileAt(city, selected.x, selected.y);
@@ -264,20 +290,39 @@ function renderMap() {
   map.render(city, { tool: activeTool, selected, overlay });
 }
 
-function useTile(x, y) {
+function useTile(x, y, { input } = {}) {
   if (page !== "overview" || !tileAt(city, x, y)) return;
   selected = { x, y };
-  if (activeTool in PROJECTS) {
-    const type = activeTool;
+  const canBuild = activeTool in PROJECTS || (activeTool in ZONES && activeTool !== "resource");
+  pendingTile = null;
+  if (canBuild) {
+    if (input === "touch" || input === "pen") {
+      pendingTile = { x, y, type: activeTool };
+      renderMap();
+      const tileDetail = $("#tile-detail");
+      const controls = tileDetail.closest(".map-play-controls");
+      if (controls && getComputedStyle(controls).overflowY === "auto") {
+        controls.scrollTop = 0;
+      } else {
+        tileDetail.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+      return;
+    }
+    applyTile(x, y, activeTool);
+    return;
+  }
+  renderMap();
+}
+
+function applyTile(x, y, type) {
+  if (type in PROJECTS) {
     change(createProject(city, type, x, y), null, () => {
-      const project = city.projects.at(-1);
+      pendingTile = null;
       activeTool = "inspect";
-      if (project) openModal("project", project.id);
+      openModal("project", city.projects.at(-1).id);
     });
-  } else if (activeTool in ZONES && activeTool !== "resource") {
-    const error = buildTile(city, x, y, activeTool);
-    change(error, ZONES[activeTool].label + "を反映しました。");
-    if (!error) return;
+  } else {
+    change(buildTile(city, x, y, type), ZONES[type].label + "を反映しました。", () => { pendingTile = null; });
   }
   renderMap();
 }
@@ -294,7 +339,7 @@ function options(catalog, selectedKey) {
 
 function renderPage(metrics) {
   const [title, , description] = pages[page];
-  const content = { hall: hallPage, contracts: contractsPage, outreach: outreachPage, works: worksPage, reports: reportsPage };
+  const content = { hall: hallPage, civic: civicPage, contracts: contractsPage, outreach: outreachPage, works: worksPage, reports: reportsPage };
   $("#subpage").innerHTML = `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div></div>` + content[page](metrics);
 }
 
@@ -317,6 +362,47 @@ function hallPage(metrics) {
       }).join("")}</div>`).join("")}`;
 }
 
+const civicTabs = { safety: "防犯", families: "子育て", health: "医療", business: "企業協定" };
+const companyStatus = { available: "協議前", review: "協議中", active: "協定締結済み", withdrawn: "協議取下げ", terminated: "終了" };
+
+function civicSummary(entries) {
+  return `<div class="civic-metrics">${entries.map(([label, value]) =>
+    `<div class="civic-stat"><span>${label}</span><strong>${value}</strong></div>`
+  ).join("")}</div>`;
+}
+
+function civicPage({ civic }) {
+  const last = city.civic.last;
+  const count = (key) => last?.[key] == null ? "集計前" : format(last[key]) + (key === "incidents" ? " 件" : " 人");
+  const summaries = {
+    safety: [["防犯・安心度", civic.safetyScore + " / 100"], ["通報見込（年・千人あたり）", civic.crimeRate + " 件"], ["直近月の通報", count("incidents")]],
+    families: [["保育枠 / 利用希望", civic.childcareCapacity + " / " + civic.childcareDemand + " 人"], ["出生率（年・千人あたり）", civic.birthRate + " 人"], ["直近月の出生", count("births")]],
+    health: [["月間診療枠 / 需要", civic.medicalCapacity + " / " + civic.medicalDemand + " 件"], ["医療の充足率", civic.medicalCoverage + "%"], ["直近月の死亡", count("deaths")]],
+    business: [["協定による雇用", format(civic.companyJobs) + " 人"], ["月間協定収入", money(civic.companyRevenue)], ["月間協定支出", money(civic.companyCosts)]]
+  };
+  const tabs = `<div class="civic-tabs" role="group" aria-label="市政分野">${Object.entries(civicTabs).map(([key, label]) =>
+    action(label, "civic-tab", `data-tab="${key}" aria-pressed="${key === civicTab}"`, key === civicTab ? "primary" : "secondary")
+  ).join("")}</div>`;
+  const summary = `<section class="card sub-card civic-summary"><h2>${civicTabs[civicTab]}の状況</h2>${civicSummary(summaries[civicTab])}
+    ${civicTab === "business" ? '<p>企業の提案を比較して協議に入り、翌月以降に市が承認します。</p>' : '<p>配置した職員や供用中の施設に、施策レベルに応じた効果と月額費用が加わります。</p>'}</section>`;
+  if (civicTab === "business") {
+    return tabs + summary + `<h2 class="section-heading">企業・団体の提案</h2><div class="policy-grid">${Object.entries(COMPANIES).map(([id, company]) => {
+      const record = city.civic.companies[id];
+      return `<section class="card sub-card company-card"><div class="sub-card-head"><div><h2>${company.label}</h2><p>${company.sector}</p></div>${badge(record.status, companyStatus)}</div>
+        <p>${company.description}</p><p class="department-effect">信頼度 ${record.trust} / 100</p>${action("提案と協議履歴を開く", "company", `data-id="${id}"`)}</section>`;
+    }).join("")}</div>`;
+  }
+  return tabs + summary + `<h2 class="section-heading">実施する施策</h2><div class="policy-grid">${Object.entries(POLICIES).filter(([, policy]) => policy.category === civicTab).map(([id, policy]) => {
+    const current = city.civic.policies[id];
+    const level = policy.levels[current];
+    return `<section class="card sub-card policy-card"><h2>${policy.label}</h2><p>${policy.description}</p>
+      <p class="department-effect">実施中 ${level.label} · 月額 ${money(level.cost)}</p>
+      <form class="policy-controls" data-policy="${id}"><label class="field">実施水準<select name="level">${policy.levels.map((choice, index) =>
+        `<option value="${index}" ${index === current ? "selected" : ""}>${choice.label} · ${money(choice.cost)} / 月</option>`).join("")}</select></label>
+        <button type="submit" class="button primary">適用</button><p class="quiet policy-preview">${level.description}</p></form></section>`;
+  }).join("")}</div>`;
+}
+
 function contractsPage() {
   const order = ["decision", "estimate", "review", "construction", "complete", "cancelled"];
   const ordered = [...city.projects].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
@@ -325,17 +411,23 @@ function contractsPage() {
 }
 
 function outreachPage(metrics) {
+  const categories = new Map();
+  for (const [id, item] of Object.entries(getEventTypes(city))) {
+    if (!categories.has(item.category)) categories.set(item.category, {});
+    categories.get(item.category)[id] = item;
+  }
   return `<div class="sub-grid"><section class="card sub-card"><h2>広報・催しを企画</h2><p>告知媒体と規模に応じて、予算と集客効果が変わります。1か月の運営枠は ${metrics.eventCapacity} 件です。</p>
     <form id="event-form"><div class="form-grid">
-      <label class="field">企画<select name="type">${options(EVENTS, eventDraft?.type)}</select></label>
+      <label class="field">企画<select name="type">${[...categories].map(([label, entries]) =>
+        `<optgroup label="${label}">${options(entries, eventDraft?.type)}</optgroup>`).join("")}</select></label>
       <label class="field">告知媒体<select name="channel">${options(CHANNELS, eventDraft?.channel)}</select></label>
-      <label class="field">開催時期<select name="offset">${Array.from({ length: 12 }, (_, i) =>
-        `<option value="${i + 1}" ${Number(eventDraft?.offset) === i + 1 ? "selected" : ""}>${dateLabel(city.month + i + 1)}</option>`).join("")}</select></label>
+      <label class="field">開催時期<select name="offset"></select></label>
       <label class="field">規模<select name="scale"><option value="1">小規模</option><option value="2" ${eventDraft?.scale === "2" ? "selected" : ""}>中規模</option><option value="3" ${eventDraft?.scale === "3" ? "selected" : ""}>大規模</option></select></label>
     </div><p class="quiet" id="event-preview"></p><button class="button primary" type="submit">開催を予約</button></form></section>
     <section class="card sub-card"><h2>告知媒体</h2>${Object.values(CHANNELS).map((item) => detail(item.label, money(item.cost)) + `<p>${item.description}</p>`).join("")}</section></div>
     <h2 class="section-heading">開催カレンダー</h2><div class="stack">${[...city.events].sort((a, b) => a.month - b.month).map((event) =>
-      `<article class="card project-row"><div><h3>${EVENTS[event.type].label}</h3><p class="quiet">${dateLabel(event.month)} · ${CHANNELS[event.channel].label} · ${money(event.cost)}${event.attendance == null ? "" : " · 参加 " + format(event.attendance) + " 人"}</p></div><div class="row-actions">${badge(event.status, eventStatus)}${event.status === "scheduled" ? action("中止", "event-cancel", `data-id="${event.id}"`) : ""}</div></article>`
+      `<article class="card project-row"><div><h3>${EVENTS[event.type].label}</h3><p class="quiet">${dateLabel(event.month)} · ${CHANNELS[event.channel].label} · ${money(event.cost)}${event.attendance == null ? "" : " · 参加 " + format(event.attendance) + " 人"}</p>
+      ${event.result ? `<p class="quiet">開催収入 ${money(event.result.receipts)} · 満足度 ${signed(event.result.approval)} pt · 住宅需要 ${signed(event.result.residential)} ／ 商業需要 ${signed(event.result.commercial)}</p>` : ""}</div><div class="row-actions">${badge(event.status, eventStatus)}${event.status === "scheduled" ? action("中止", "event-cancel", `data-id="${event.id}"`) : ""}</div></article>`
     ).join("") || '<p class="empty">開催予定はありません。</p>'}</div>`;
 }
 
@@ -343,9 +435,21 @@ function updateEventPreview() {
   const form = $("#event-form");
   if (!form) return;
   const values = new FormData(form);
-  const item = EVENTS[values.get("type")];
+  const type = values.get("type");
+  const item = EVENTS[type];
   const channel = CHANNELS[values.get("channel")];
-  $("#event-preview").textContent = "費用 " + money(eventCost(values.get("type"), values.get("channel"), Number(values.get("scale")))) + " · " + item.description + " " + channel.description;
+  const offset = Number(eventDraft?.offset);
+  const next = Array.from({ length: 12 }, (_, i) => i + 1)
+    .filter((month) => !eventIssue(city, type, month));
+  form.elements.offset.innerHTML = next.length ? next.map((month) =>
+    `<option value="${month}" ${offset === month ? "selected" : ""}>${dateLabel(city.month + month)}</option>`
+  ).join("") : '<option value="">空きなし</option>';
+  form.elements.offset.disabled = !next.length;
+  form.querySelector('[type="submit"]').disabled = !next.length;
+  const season = item.months ? "開催期 " + item.months.map((month) => month + "月").join("・") + " · " : "";
+  const availability = next.length ? "" : "今後12か月に予約可能な日程がありません。";
+  $("#event-preview").textContent = season + "運営枠 " + (item.slots ?? 1) + " 件 · 費用 " +
+    money(eventCost(type, values.get("channel"), Number(values.get("scale")))) + "。 " + item.description + " " + channel.description + " " + availability;
 }
 
 function worksPage() {
@@ -363,16 +467,23 @@ function reportsPage(metrics) {
     ["公共事業 2 件完了", completedWorks >= 2, completedWorks + " / 2"]
   ];
   const completed = goals.every((goal) => goal[1]);
+  const counts = city.civic.last;
   return `<div class="sub-grid">
     <section class="card sub-card"><h2>財政の見通し</h2><p>${dateLabel(city.month)}時点</p>
     ${detail("市の資金", money(city.funds))}${detail("翌月収入見込", money(metrics.income))}${detail("翌月支出見込", money(metrics.expenses))}${detail("翌月収支見込", signed(metrics.balance) + " 万円")}
     ${metrics.resourceSites ? detail("収入に含まれる地域産業収入", money(metrics.resourceIncome)) : ""}
+    ${detail("施策の月額費用", money(metrics.civic.policyCosts))}
+    ${detail("協定の月額収支", signed(metrics.civic.companyRevenue - metrics.civic.companyCosts) + " 万円")}
     ${city.previousMonth ? detail("直近の月次処理による資金増減", signed(city.lastBalance) + " 万円") : ""}</section>
     <section class="card sub-card"><h2>市政の目標</h2><p>${completed ? "すべての目標を達成しました。引き続き市を発展させられます。" : "人口・満足度・公共事業の目標を達成しましょう。"}</p>${goals.map(([label, done, value]) => detail(label, (done ? "達成 · " : "") + value)).join("")}${detail("市内の雇用枠", format(metrics.jobs) + " 人")}${detail("公共サービス", metrics.service + "%")}${detail("災害への備え", metrics.preparedness + "%")}</section>
-    </div><section class="card sub-card" style="margin-top: 14px"><h2>市政記録</h2>${activity(30)}</section>`;
+    </div><section class="card sub-card" style="margin-top: 14px"><h2>人口動態と通報</h2>
+      ${counts ? civicSummary([["出生", format(counts.births) + " 人"], ["死亡", format(counts.deaths) + " 人"], ["自然増減", signed(counts.naturalChange) + " 人"], ["通報", format(counts.incidents) + " 件"]]) : '<p>月を進めると集計されます。</p>'}
+      ${action("暮らし・企業の施策へ", "navigate", 'data-page="civic"')}</section>
+    <section class="card sub-card" style="margin-top: 14px"><h2>市政記録</h2>${activity(30)}</section>`;
 }
 
 function openModal(type, id = null) {
+  setMenu(false);
   modal = { type, id };
   renderDialog();
   if (!dialog.open) dialog.showModal();
@@ -412,6 +523,41 @@ function drawScenarioPreviews() {
   }
 }
 
+function companyDialog(id) {
+  const company = COMPANIES[id];
+  const record = city.civic.companies[id];
+  const attrs = `data-id="${id}"`;
+  const requirement = company.requirements;
+  const issue = companyIssue(city, id);
+  const submitted = company.offers[record.offerIndex];
+  const editable = record.status !== "active";
+  const readiness = record.status === "review" ? (city.month > record.reviewMonth ? "市長決裁に進めます。" : "翌月以降に市長決裁が可能になります。") : "";
+  const offerDetails = (offer) => {
+    const effects = [
+      offer.medicalSlots ? "月間診療枠 +" + offer.medicalSlots + " 件" : "",
+      offer.childcareSlots ? "保育枠 +" + offer.childcareSlots + " 人" : "",
+      offer.safetySupport ? "防犯・安心度 +" + offer.safetySupport + " pt" : ""
+    ].filter(Boolean);
+    return `<span>${offer.description}</span><small>初期費用 ${money(offer.signingCost)} · 雇用 ${offer.jobs} 人</small>
+      <small>月額支出 ${money(offer.monthlyCost)} · 月額収入 ${money(offer.monthlyRevenue)}</small>
+      ${effects.length ? `<small>${effects.join(" · ")}</small>` : ""}<small>締結時の信頼度 ${offer.trust} / 100</small>`;
+  };
+  const body = `<div class="sub-card-head"><p class="quiet">${company.sector} · 信頼度 ${record.trust} / 100</p>${badge(record.status, companyStatus)}</div>
+    <p class="quiet">${company.description}</p>
+    ${detail("協定の条件", "人口 " + format(requirement.population) + " 人・" + DEPARTMENTS[requirement.department].label + " " + requirement.staff + " 人")}
+    ${issue ? `<p class="quiet">${escape(issue)}${editable ? "" : "条件を満たせない月は信頼度が下がります。"}</p>` : ""}
+    ${editable ? `<form id="company-form" ${attrs}><fieldset><legend>提案を比較</legend><div class="bid-grid">${company.offers.map((offer, index) =>
+      `<label class="bid-card"><span><input type="radio" name="offer" value="${index}" ${index === (record.offerIndex ?? 0) ? "checked" : ""} required> <b>${offer.label}</b></span>${offerDetails(offer)}</label>`
+    ).join("")}</div></fieldset><button class="button secondary" type="submit" ${issue ? "disabled" : ""}>選んだ案で協議する</button></form>` :
+      `<h3 class="section-heading">${submitted.label}</h3><div class="selected-offer quiet">${offerDetails(submitted)}</div>`}
+    ${readiness ? `<p class="quiet">${readiness}</p>` : ""}
+    <div class="dialog-feedback" role="alert"></div><div class="row-actions">
+      ${record.status === "review" ? action("承認して締結", "company-approve", attrs + (issue || city.month <= record.reviewMonth ? " disabled" : ""), "primary") + action("差し戻す", "company-return", attrs) + action("協議を取り下げる", "company-end", attrs, "danger") : ""}
+      ${record.status === "active" ? action("協定を終了", "company-end-prompt", attrs, "danger") : ""}</div>
+    <h3 class="section-heading">協議履歴</h3>${record.history.length ? `<ol>${record.history.map((entry) => `<li>${dateLabel(entry.month)} · ${escape(entry.text)}</li>`).join("")}</ol>` : '<p class="quiet">協議の記録はありません。</p>'}`;
+  return { title: company.label, body };
+}
+
 function renderDialog() {
   const item = modal?.type === "project" ? city.projects.find((project) => project.id === modal.id) : null;
   let title = "市政シミュレーションの遊び方";
@@ -421,7 +567,7 @@ function renderDialog() {
     <li><b>翌月へ進める</b>。審査を依頼してから月を進め、市長決裁で承認します。工事中の案件は毎月進捗します。</li>
     <li><b>市政を調整</b>。職員配置や税率を見直し、広報・イベントを設定します。月次レポートで目標と収支を確認できます。</li>
     <li><b>地域の資源を活かす</b>。「マップ切替」で地形と産業を選びます。資源のある区画を道路で市役所につなぎ、専用施設を整備すると収入と雇用が生まれます。</li></ol>
-    <p class="quiet">地図はドラッグで移動できます。矢印キーで区画を移動し、Enter でも選択できます。進行状況はこのブラウザに自動保存されます。</p>`;
+    <p class="quiet">スマホでは地図をドラッグで移動し、二本指で拡大・縮小できます。整備ツールを選んで区画をタップし、費用を確認して実行します。キーボードでも矢印キーと Enter で選択できます。</p>`;
   if (item) {
     title = PROJECTS[item.type].label;
     const department = DEPARTMENTS[PROJECTS[item.type].department].label;
@@ -443,6 +589,12 @@ function renderDialog() {
         action("承認して契約", "approve", idAttribute, "primary") + action("差し戻す", "return", idAttribute) : ""}${editable ?
         action("計画を取り下げ", "cancel-project-prompt", idAttribute, "danger") : ""}</div>
       <h3 class="section-heading">起案・交渉記録</h3><ol>${item.history.map((entry) => `<li>${escape(typeof entry === "string" ? entry : dateLabel(entry.month) + " · " + entry.text)}</li>`).join("")}</ol>`;
+  } else if (modal?.type === "company") {
+    ({ title, body } = companyDialog(modal.id));
+  } else if (modal?.type === "company-end") {
+    title = "企業協定を終了しますか？";
+    body = `<p class="quiet">協定による雇用と月額収支、地域サービスへの効果が終了します。</p>
+      <div class="dialog-feedback" role="alert"></div><div class="row-actions">${action("協定を終了する", "company-end", `data-id="${modal.id}"`, "danger")}${action("戻る", "company", `data-id="${modal.id}"`)}</div>`;
   } else if (modal?.type === "scenarios") {
     title = "マップを選ぶ";
     body = `<p class="quiet scenario-intro">地形と地域資源を見比べてマップを選びます。進行はマップごとに自動保存されます。</p>
@@ -480,6 +632,11 @@ const actions = {
     change(error, dateLabel(city.month) + "になりました。月次決算 " + signed(city.lastBalance) + " 万円");
   },
   help: () => openModal("help"),
+  menu: () => {
+    const open = $("#nav-toggle")?.getAttribute("aria-expanded") !== "true";
+    setMenu(open, !open);
+  },
+  navigate: ({ page: next }) => navigate(next),
   scenarios: () => openModal("scenarios"),
   "switch-scenario": ({ id }) => switchScenario(id),
   close: () => dialog.close(),
@@ -488,14 +645,20 @@ const actions = {
   "zoom-reset": () => map.resetView(),
   tool: ({ tool }) => {
     activeTool = tool;
+    pendingTile = null;
     if (tool === "resource") {
       overlay = "resources";
       $("#map-overlay").value = overlay;
     }
     renderMap();
   },
+  "cancel-tile": () => { pendingTile = null; renderMap(); },
+  "commit-tile": () => {
+    if (pendingTile) applyTile(pendingTile.x, pendingTile.y, pendingTile.type);
+  },
   "resource-layer": () => {
     activeTool = "inspect";
+    pendingTile = null;
     overlay = "resources";
     $("#map-overlay").value = overlay;
     renderMap();
@@ -512,6 +675,7 @@ const actions = {
   site: ({ tool }) => {
     activeTool = tool;
     selected = null;
+    pendingTile = null;
     navigate("overview");
     $("#city-map").scrollIntoView({ block: "nearest" });
     $("#city-map").focus({ preventScroll: true });
@@ -526,6 +690,16 @@ const actions = {
   "cancel-project": ({ id }) => change(cancelProject(city, id), "計画を取り下げました。", () => openModal("project", id)),
   "event-cancel": ({ id }) => openModal("cancel-event", id),
   "cancel-event": ({ id }) => change(cancelEvent(city, id), "イベントを中止しました。", () => dialog.close()),
+  "civic-tab": ({ tab }) => {
+    civicTab = tab;
+    render();
+    window.scrollTo(0, 0);
+  },
+  company: ({ id }) => openModal("company", id),
+  "company-approve": ({ id }) => change(decideCompany(city, id, true)),
+  "company-return": ({ id }) => change(decideCompany(city, id, false)),
+  "company-end-prompt": ({ id }) => openModal("company-end", id),
+  "company-end": ({ id }) => change(endCompany(city, id), null, () => openModal("company", id)),
   staff: ({ dept, delta }) => change(changeStaff(city, dept, Number(delta)), DEPARTMENTS[dept].label + "の職員配置を更新しました。")
 };
 
@@ -550,6 +724,10 @@ document.addEventListener("submit", (event) => {
     change(setTax(city, Number(values.get("rate"))), "市税率を更新しました。");
   } else if (form.id === "term-form") {
     change(negotiate(city, form.dataset.id, values.get("term")));
+  } else if (form.id === "company-form") {
+    change(negotiateCompany(city, form.dataset.id, Number(values.get("offer"))));
+  } else if (form.dataset.policy) {
+    change(setPolicy(city, form.dataset.policy, Number(values.get("level"))), "施策を更新しました。");
   } else if (form.id === "event-form") {
     const { type, channel, offset, scale } = Object.fromEntries(values);
     change(scheduleEvent(city, { type, channel, offset: Number(offset), scale: Number(scale) }), "開催を予約しました。", () => { eventDraft = null; });
@@ -564,8 +742,16 @@ document.addEventListener("change", (event) => {
     $("#term-preview").textContent = TERMS[event.target.value].description;
   } else if (event.target.form?.id === "event-form") {
     eventDraft = Object.fromEntries(new FormData(event.target.form));
+    if (event.target.name === "type") delete eventDraft.offset;
     updateEventPreview();
+  } else if (event.target.form?.dataset.policy) {
+    const policy = POLICIES[event.target.form.dataset.policy];
+    event.target.form.querySelector(".policy-preview").textContent = policy.levels[Number(event.target.value)].description;
   }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !dialog.open) setMenu(false, true);
 });
 
 window.addEventListener("hashchange", () => {

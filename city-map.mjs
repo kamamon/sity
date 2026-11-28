@@ -5,6 +5,7 @@ const HALF_WIDTH = 23
 const HALF_HEIGHT = 11.5
 const MAP_WIDTH = SIZE * HALF_WIDTH * 2
 const MAP_HEIGHT = SIZE * HALF_HEIGHT * 2
+const MAP_MIDPOINT = MAP_HEIGHT / 2
 
 const GRASS = ['#a9bd91', '#adbf96', '#a6ba8d', '#b1c39b', '#a4b88b', '#b4c69c']
 const WATER = ['#6da9aa', '#72acad', '#70abad', '#75b0af', '#6da6a6', '#76adae']
@@ -58,6 +59,7 @@ const ZONE_COLORS = {
   residential: '#49a278', commercial: '#428eae', industrial: '#c08841',
   park: '#779b4d', civicpark: '#779b4d', cityhall: '#eee2b4',
   clinic: '#a45b64', transit: '#4b799b', resilience: '#7a6886',
+  policestation: '#4b6c8a', daycare: '#a98048', hospital: '#a45b64',
 }
 const WALLS = {
   chalk: ['#f1e7cf', '#c4b9a2', '#ded1b5'],
@@ -363,6 +365,26 @@ function publicBuilding(ctx, type, hits) {
     polygon(ctx, [[px + 1, py - 10], [px + 9, py - 9], [px + 8, py - 5], [px + 1, py - 6]], '#b78266')
     tree(ctx, .18, .86, .5, .64)
     tree(ctx, .82, .87, .8, .62)
+  } else if (type === 'daycare') {
+    flat(ctx, .2, .45, .61, .39, '#a6ae7f')
+    house(ctx, .15, .16, .58, .35, 8.6, WALLS.sand, ROOFS.clay, hits)
+    tree(ctx, .18, .73, .68, .68)
+    box(ctx, .57, .62, .08, .19, 0, 4.3, WALLS.teal, hits)
+    box(ctx, .54, .65, .29, .07, 3.5, 1.5, ['#ca9361', '#976d4b', '#b47d55'], hits)
+  } else if (type === 'hospital') {
+    box(ctx, .11, .16, .75, .68, 0, 19, WALLS.chalk, hits)
+    windows(ctx, .11, .16, .75, .68, .5, 17.5, 4, 3, ['#6e8f86', '#526e6d'])
+    box(ctx, .2, .23, .55, .33, 19, 9.5, WALLS.stone, hits)
+    windows(ctx, .2, .23, .55, .33, 19.5, 8.4, 4, 2, ['#6e8f86', '#526e6d'])
+    flat(ctx, .4, .28, .15, .23, '#b76563', 28.5)
+    flat(ctx, .35, .335, .25, .12, '#b76563', 28.5)
+    box(ctx, .35, .74, .26, .13, 5.6, 1.7, WALLS.blue, hits)
+  } else if (type === 'policestation') {
+    box(ctx, .13, .14, .72, .67, 0, 13.6, WALLS.blue, hits)
+    windows(ctx, .13, .14, .72, .67, 1, 11.3, 3, 2, ['#d4ddd1', '#a3b6ad'])
+    box(ctx, .18, .18, .63, .51, 13.6, 2.4, ROOFS.grey, hits)
+    flat(ctx, .38, .31, .19, .16, '#d6c881', 16.1)
+    box(ctx, .36, .69, .22, .16, 4.8, 2, WALLS.stone, hits)
   } else {
     const palette = type === 'clinic' ? WALLS.chalk : type === 'transit' ? WALLS.blue : WALLS.stone
     box(ctx, .14, .15, .68, .64, 0, 13, palette, hits)
@@ -557,7 +579,7 @@ function assetAt(ctx, city, tile, x, y, hits) {
   if (tile.type === 'commercial') commercial(ctx, seed, level, hits)
   if (tile.type === 'industrial') industrial(ctx, seed, level, hits)
   if (tile.type === 'park' || tile.type === 'civicpark') garden(ctx, x, y, tile.type === 'civicpark')
-  if (tile.type === 'cityhall' || tile.type === 'clinic' || tile.type === 'transit' || tile.type === 'resilience') {
+  if (['cityhall', 'clinic', 'transit', 'resilience', 'daycare', 'hospital', 'policestation'].includes(tile.type)) {
     publicBuilding(ctx, tile.type, hits)
   }
   if (tile.type === 'grass') landFeatures(ctx, tile, x, y)
@@ -734,10 +756,30 @@ function sameTile(a, b) {
   return a === b || (a && b && a.x === b.x && a.y === b.y)
 }
 
+function clamp(value, low, high) {
+  return Math.max(low, Math.min(value, high))
+}
+
+function fractionalTile(x, y) {
+  return [(x / HALF_WIDTH + y / HALF_HEIGHT) / 2, (y / HALF_HEIGHT - x / HALF_WIDTH) / 2]
+}
+
+function pinchGeometry(pointers) {
+  const [first, second] = pointers.values()
+  if (!second) return null
+  return {
+    x: (first.x + second.x) / 2,
+    y: (first.y + second.y) / 2,
+    span: Math.max(18, Math.hypot(second.x - first.x, second.y - first.y)),
+  }
+}
+
 export function createMap(canvas, { onSelect }) {
   const ctx = canvas.getContext('2d')
   const backdrop = document.createElement('canvas')
   const scene = backdrop.getContext('2d')
+  const isCompactLandscape = window.matchMedia('(orientation: landscape) and (max-height: 580px) and (max-width: 1100px)')
+  const hasCoarsePointer = window.matchMedia('(pointer: coarse)')
   let city
   let display = {}
   let width = 1
@@ -746,24 +788,29 @@ export function createMap(canvas, { onSelect }) {
   let scale = 1
   let centerX = 0
   let centerY = 0
+  let fitScale = 1
+  let homeScale = 1
+  let viewX = 0
+  let viewY = MAP_MIDPOINT
+  let movedCamera = false
   let zoomFactor = 1
-  let shiftX = 0
-  let shiftY = 0
   let projectedHits = []
   let resourceHits = []
   let hover = null
   let cursor = null
-  let drag = null
+  const pointers = new Map()
+  let tapStart = null
   let needsScene = true
   let frame = 0
 
   canvas.tabIndex = 0
   canvas.setAttribute('aria-label', '都市の地図。矢印キーで区画を選び、Enterで決定。')
-  if (!canvas.title) canvas.title = '地図はドラッグで移動、矢印キーで区画を選択できます'
+  if (!canvas.title) canvas.title = 'ドラッグで移動、ピンチで拡大・縮小。矢印キーで区画を選択できます'
   canvas.style.touchAction = 'none'
 
   function measure() {
     const rect = canvas.getBoundingClientRect()
+    if (!rect.width || !rect.height) return false
     width = Math.max(1, rect.width)
     height = Math.max(1, rect.height)
     dpr = Math.min(2, window.devicePixelRatio || 1)
@@ -776,10 +823,46 @@ export function createMap(canvas, { onSelect }) {
       backdrop.height = pixelHeight
     }
     const pad = width >= 560 ? 26 : 10
-    scale = Math.min((width - pad * 2) / MAP_WIDTH, (height - 65) / MAP_HEIGHT) * zoomFactor
-    scale = Math.max(.08, scale)
-    centerX = width / 2 + shiftX
-    centerY = height / 2 - MAP_HEIGHT * scale / 2 + 9 + shiftY
+    fitScale = Math.max(.08, Math.min((width - pad * 2) / MAP_WIDTH, (height - 65) / MAP_HEIGHT))
+    const compactLandscape = isCompactLandscape.matches
+    const compactTouch = hasCoarsePointer.matches && width < 580
+    homeScale = Math.max(fitScale, compactLandscape ? 1.18 : compactTouch ? .93 : 0)
+    if (!movedCamera) {
+      if (compactLandscape || compactTouch) {
+        const hall = cityCenter()
+        const [homeX, homeY] = project(hall.x + .5, hall.y + .5)
+        viewX = homeX
+        viewY = homeY
+      } else {
+        viewX = 0
+        viewY = MAP_MIDPOINT - 9 / homeScale
+      }
+    }
+    updateCamera()
+    return true
+  }
+
+  function cityCenter() {
+    const hall = city?.tiles.findIndex(tile => tile.type === 'cityhall') ?? -1
+    return hall < 0 ? { x: 7, y: 8 } : { x: hall % SIZE, y: Math.floor(hall / SIZE) }
+  }
+
+  function limitScale(next) {
+    return clamp(next, fitScale * .85, Math.max(homeScale * 2.7, 2.25))
+  }
+
+  function updateCamera() {
+    scale = limitScale(homeScale * zoomFactor)
+    const travelX = Math.max(0, MAP_WIDTH / 2 - (width / 2 - 34) / scale)
+    const travelY = Math.max(14 / scale, MAP_MIDPOINT - (height / 2 - 45) / scale)
+    viewX = clamp(viewX, -travelX, travelX)
+    viewY = clamp(viewY, MAP_MIDPOINT - travelY, MAP_MIDPOINT + travelY)
+    const [col, row] = fractionalTile(viewX, viewY)
+    const [clampedX, clampedY] = project(clamp(col, 0, SIZE), clamp(row, 0, SIZE))
+    viewX = clampedX
+    viewY = clampedY
+    centerX = width / 2 - viewX * scale
+    centerY = height / 2 - viewY * scale
   }
 
   function world(ctx) {
@@ -877,7 +960,7 @@ export function createMap(canvas, { onSelect }) {
     frame = 0
     if (needsScene) {
       needsScene = false
-      measure()
+      if (!measure()) return
       drawScene()
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0)
@@ -887,7 +970,8 @@ export function createMap(canvas, { onSelect }) {
     world(ctx)
     outline(display.selected, '#f5e39d55', '#f9edb3', 2)
     if (!sameTile(hover, display.selected)) outline(hover, '#ffffff34', '#f8f6dc', 1.4)
-    outline(cursor, '#f8f6dc3d', '#31583e', 2.1)
+    outline(cursor, null, '#fbf7dc', 4.3)
+    outline(cursor, '#f8f6dc3d', '#284b38', 2.4)
     ctx.restore()
   }
 
@@ -896,10 +980,14 @@ export function createMap(canvas, { onSelect }) {
     if (!frame) frame = window.requestAnimationFrame(draw)
   }
 
-  function tileFromEvent(event) {
+  function pointerPosition(event) {
     const rect = canvas.getBoundingClientRect()
-    const sx = (event.clientX - rect.left - centerX) / scale
-    const sy = (event.clientY - rect.top - centerY) / scale
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+  }
+
+  function tileFromPoint(point) {
+    const sx = (point.x - centerX) / scale
+    const sy = (point.y - centerY) / scale
     const targets = display.tool === 'inspect' ? [...projectedHits, ...resourceHits]
       : display.tool === 'resource' ? resourceHits : []
     if (targets.length) {
@@ -908,56 +996,91 @@ export function createMap(canvas, { onSelect }) {
         if (hits.some(polygon => pointInPolygon(sx - origin[0], sy - origin[1], polygon))) return { x, y }
       }
     }
-    const x = Math.floor((sx / HALF_WIDTH + sy / HALF_HEIGHT) / 2)
-    const y = Math.floor((sy / HALF_HEIGHT - sx / HALF_WIDTH) / 2)
+    const [x, y] = fractionalTile(sx, sy).map(Math.floor)
     return x >= 0 && y >= 0 && x < SIZE && y < SIZE ? { x, y } : null
   }
 
   function pan(dx, dy) {
-    const boundX = width * Math.max(.55, zoomFactor / 2)
-    const boundY = height * Math.max(.55, zoomFactor / 2)
-    shiftX = Math.min(boundX, Math.max(-boundX, shiftX + dx))
-    shiftY = Math.min(boundY, Math.max(-boundY, shiftY + dy))
+    if (!dx && !dy) return
+    movedCamera = true
+    viewX -= dx / scale
+    viewY -= dy / scale
+    updateCamera()
     requestDraw(true)
   }
 
+  function zoomAt(factor, from, to = from) {
+    const anchorX = (from.x - centerX) / scale
+    const anchorY = (from.y - centerY) / scale
+    const next = limitScale(scale * factor)
+    zoomFactor = next / homeScale
+    movedCamera = true
+    viewX = anchorX + (width / 2 - to.x) / next
+    viewY = anchorY + (height / 2 - to.y) / next
+    updateCamera()
+    requestDraw(true)
+  }
+
+  function setPointerCursor() {
+    canvas.style.cursor = pointers.size && !tapStart
+      ? 'grabbing'
+      : display.tool === 'inspect' ? 'grab' : 'crosshair'
+  }
+
   canvas.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || drag) return
-    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, active: false }
+    if (event.button !== 0 || pointers.has(event.pointerId)) return
+    const point = { ...pointerPosition(event), input: event.pointerType || 'mouse' }
+    if (pointers.size && (point.input !== 'touch' || [...pointers.values()].some(pointer => pointer.input !== 'touch'))) return
+    tapStart = pointers.size ? null : point
+    pointers.set(event.pointerId, point)
     cursor = null
+    hover = null
     canvas.setPointerCapture(event.pointerId)
+    setPointerCursor()
+    requestDraw()
   })
   canvas.addEventListener('pointermove', event => {
-    if (drag?.id === event.pointerId) {
-      const dx = event.clientX - drag.x
-      const dy = event.clientY - drag.y
-      if (!drag.active && Math.hypot(dx, dy) < 5) return
-      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, active: true }
-      hover = null
-      canvas.style.cursor = 'grabbing'
-      pan(dx, dy)
+    const previous = pointers.get(event.pointerId)
+    if (previous) {
+      const point = pointerPosition(event)
+      const from = pinchGeometry(pointers)
+      const slop = previous.input === 'touch' ? 9 : 5
+      if (tapStart && Math.hypot(point.x - tapStart.x, point.y - tapStart.y) < slop) return
+      tapStart = null
+      pointers.set(event.pointerId, { ...point, input: previous.input })
+      const to = pinchGeometry(pointers)
+      if (from && to) {
+        zoomAt(to.span / from.span, from, to)
+      } else {
+        pan(point.x - previous.x, point.y - previous.y)
+      }
+      setPointerCursor()
       return
     }
-    if (drag || !city) return
-    const tile = tileFromEvent(event)
+    if (pointers.size || !city || event.pointerType === 'touch') return
+    const tile = tileFromPoint(pointerPosition(event))
     if (!sameTile(tile, hover)) {
       hover = tile
       requestDraw()
     }
   })
-  canvas.addEventListener('pointerup', event => {
-    if (drag?.id !== event.pointerId) return
-    if (!drag.active && city) {
-      const tile = tileFromEvent(event)
-      if (tile) onSelect(tile.x, tile.y)
+  function endPointer(event, allowTap) {
+    if (!pointers.delete(event.pointerId)) return
+    const start = tapStart
+    tapStart = null
+    setPointerCursor()
+    if (allowTap && city && start && !pointers.size) {
+      const end = pointerPosition(event)
+      const slop = start.input === 'touch' ? 9 : 5
+      if (Math.hypot(end.x - start.x, end.y - start.y) < slop) {
+        const tile = tileFromPoint(start)
+        if (tile) onSelect(tile.x, tile.y, { input: start.input })
+      }
     }
-    drag = null
-    canvas.style.cursor = display.tool === 'inspect' ? 'grab' : 'crosshair'
-  })
-  canvas.addEventListener('lostpointercapture', () => {
-    drag = null
-    canvas.style.cursor = display.tool === 'inspect' ? 'grab' : 'crosshair'
-  })
+  }
+  canvas.addEventListener('pointerup', event => endPointer(event, true))
+  canvas.addEventListener('pointercancel', event => endPointer(event, false))
+  canvas.addEventListener('lostpointercapture', event => endPointer(event, false))
   canvas.addEventListener('pointerleave', () => {
     hover = null
     requestDraw()
@@ -966,22 +1089,31 @@ export function createMap(canvas, { onSelect }) {
     const arrows = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }
     if (!city || (!arrows[event.key] && event.key !== 'Enter' && event.key !== ' ')) return
     event.preventDefault()
-    const hall = city.tiles.findIndex(tile => tile.type === 'cityhall')
-    cursor ??= display.selected ?? (hall !== -1 ? { x: hall % SIZE, y: Math.floor(hall / SIZE) } : { x: 7, y: 8 })
+    cursor ??= display.selected ?? cityCenter()
     if (arrows[event.key]) {
       const [dx, dy] = arrows[event.key]
       cursor = {
         x: Math.max(0, Math.min(SIZE - 1, cursor.x + dx)),
         y: Math.max(0, Math.min(SIZE - 1, cursor.y + dy)),
       }
-      const [px, py] = project(cursor.x + .5, cursor.y + .5)
-      const sx = centerX + px * scale
-      const sy = centerY + py * scale
-      pan(Math.min(width - 28, Math.max(28, sx)) - sx, Math.min(height - 28, Math.max(28, sy)) - sy)
+      revealCursor()
     } else {
-      onSelect(cursor.x, cursor.y)
+      onSelect(cursor.x, cursor.y, { input: 'keyboard' })
     }
     requestDraw()
+  })
+  function revealCursor() {
+    const [px, py] = project(cursor.x + .5, cursor.y + .5)
+    const sx = centerX + px * scale
+    const sy = centerY + py * scale
+    pan(clamp(sx, 28, width - 28) - sx, clamp(sy, 28, height - 28) - sy)
+  }
+  canvas.addEventListener('focus', () => {
+    if (!pointers.size && city && canvas.matches(':focus-visible')) {
+      cursor = display.selected ?? cityCenter()
+      revealCursor()
+      requestDraw()
+    }
   })
   canvas.addEventListener('blur', () => {
     cursor = null
@@ -995,17 +1127,15 @@ export function createMap(canvas, { onSelect }) {
     render(nextCity, options = {}) {
       city = nextCity
       display = { tool: 'inspect', overlay: 'normal', ...options }
-      if (!drag) canvas.style.cursor = display.tool === 'inspect' ? 'grab' : 'crosshair'
+      setPointerCursor()
       requestDraw(true)
     },
     zoom(delta) {
-      zoomFactor = Math.min(2.7, Math.max(.68, zoomFactor * 1.18 ** delta))
-      pan(0, 0)
+      zoomAt(1.18 ** delta, { x: width / 2, y: height / 2 })
     },
     resetView() {
       zoomFactor = 1
-      shiftX = 0
-      shiftY = 0
+      movedCamera = false
       requestDraw(true)
     },
     pan,
