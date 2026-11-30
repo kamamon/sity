@@ -3,11 +3,11 @@ import assert from 'node:assert/strict'
 import {
   advanceMonth, buildTile, cancelEvent, cancelProject, changeStaff, createCity,
   createProject, decideProject, eventCost, eventIssue, getEventTypes, getMetrics, getResourceInfo, migrateCity, negotiate, nextEventOffset, scheduleEvent,
-  selectBid, serviceAt, setTax, submitReview, tileAt, tileIssue, DEPARTMENTS, PROJECTS, SIZE,
+  selectBid, serviceAt, serviceCoverage, setTax, submitReview, tileAt, tileIssue, DEPARTMENTS, PROJECTS, SIZE,
 } from '../simulation.mjs'
 import { decideCompany, negotiateCompany, setPolicy } from '../civic.mjs'
 import { setEconomicPolicy } from '../economy.mjs'
-import { SCENARIOS } from '../scenarios.mjs'
+import { cityHall, MAP_SIZES, mapOffset, SCENARIOS } from '../scenarios.mjs'
 
 test('contract revisions restart review and an accepted contract is paid once', () => {
   const city = createCity()
@@ -107,11 +107,13 @@ test('older city saves keep their progress and map while staff transfers into ex
   decideProject(city, city.projects[0].id, true)
   city.departments = { planning: 4, finance: 3, publicworks: 5, community: 6 }
   delete city.scenario
+  delete city.size
   delete city.civic
   delete city.economy
 
   const migrated = migrateCity(JSON.parse(JSON.stringify(city)))
   assert.equal(migrated.scenario, 'minato')
+  assert.equal(migrated.size, SIZE)
   assert.equal(migrated.departments.planning, 4)
   assert.equal(migrated.departments.finance, 3)
   assert.equal(migrated.departments.roads, 5)
@@ -345,4 +347,60 @@ test('a skills fair changes industrial demand and outreach methods target other 
   assert.equal(fm.approval - bulletin.approval, 2)
   assert.ok(posters.residential > bulletin.residential)
   assert.ok(fm.industrial > bulletin.industrial)
+})
+
+test('all supported map sizes start with a city hall, connected works and square service coverage', () => {
+  for (const size of MAP_SIZES) {
+    const city = createCity('minato', size)
+    const hall = cityHall(size)
+    const offset = mapOffset(size)
+    assert.equal(city.size, size)
+    assert.equal(city.tiles.length, size * size)
+    assert.equal(tileAt(city, hall.x, hall.y).type, 'cityhall')
+    assert.equal(tileAt(city, size - 1, size - 1), city.tiles.at(-1))
+    assert.equal(tileAt(city, size, size - 1), undefined)
+    assert.deepEqual(city.projects.map(({ x, y }) => [x, y]), [[6 + offset, 9 + offset], [9 + offset, 5 + offset]])
+    assert.equal(submitReview(city, city.projects[0].id), null)
+    const coverage = serviceCoverage(city)
+    assert.equal(coverage.length, size * size)
+    assert.equal(coverage.at(-1), serviceAt(city, size - 1, size - 1))
+    assert.equal(coverage[hall.y * size + hall.x], serviceAt(city, hall.x, hall.y))
+    assert.ok(getMetrics(city).capacity > 0)
+  }
+})
+
+test('access, construction, public services and monthly settlement work at a 64×64 map edge', () => {
+  const size = 64
+  const city = createCity('minato', size)
+  const hall = cityHall(size)
+  const edge = size - 1
+  city.tiles = Array.from({ length: size * size }, () => ({ type: 'grass', level: 0 }))
+  city.tiles[hall.y * size + hall.x] = { type: 'cityhall', level: 0 }
+  city.projects = []
+  city.population = 0
+
+  assert.equal(buildTile(city, edge, hall.y, 'road'), null)
+  assert.match(tileIssue(city, edge, hall.y + 1, 'residential'), /道路/)
+  for (let x = hall.x + 1; x < edge; x += 1) {
+    assert.equal(buildTile(city, x, hall.y, 'road'), null)
+  }
+  assert.equal(buildTile(city, edge, hall.y + 1, 'residential'), null)
+  assert.equal(tileAt(city, 0, hall.y + 2).type, 'grass')
+  assert.ok(getMetrics(city).capacity > 0)
+  const baselineService = serviceAt(city, edge, hall.y + 1)
+  assert.equal(createProject(city, 'clinic', edge - 1, hall.y + 1), null)
+  const [project] = city.projects
+  assert.equal(submitReview(city, project.id), null)
+  advanceMonth(city)
+  assert.equal(decideProject(city, project.id, true), null)
+  for (let months = 0; months < project.quote.months; months += 1) advanceMonth(city)
+  assert.equal(tileAt(city, edge - 1, hall.y + 1).type, 'clinic')
+  const service = serviceAt(city, edge, hall.y + 1)
+  assert.ok(service > baselineService)
+  assert.equal(serviceCoverage(city)[(hall.y + 1) * size + edge], service)
+  assert.equal(city.economy.history.at(-1).month, city.month)
+
+  assert.equal(buildTile(city, edge - 1, hall.y, 'bulldoze'), null)
+  assert.equal(getMetrics(city).capacity, 0)
+  assert.equal(serviceAt(city, edge, hall.y + 1), baselineService)
 })

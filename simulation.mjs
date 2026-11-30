@@ -1,8 +1,8 @@
-import { createScenarioTiles, RESOURCES, SCENARIOS, SIZE } from './scenarios.mjs'
+import { cityHall, citySize, createScenarioTiles, mapOffset, normalizeMapSize, RESOURCES, SCENARIOS, SIZE } from './scenarios.mjs'
 import { createCivicState, migrateCivicState, civicMetrics, advanceCivicMonth } from './civic.mjs'
 import { createEconomyState, migrateEconomyState, economyMetrics, recordEconomyMonth } from './economy.mjs'
 
-export { SIZE }
+export { citySize, SIZE }
 
 export const ZONES = {
   road: { label: '道路', cost: 180, description: '市役所から道路をつなぎ、街区へ交通を届けます。' },
@@ -101,7 +101,6 @@ export const TERMS = {
 }
 
 const neighbors = [[0, -1], [1, 0], [0, 1], [-1, 0]]
-const hall = { x: 7, y: 8 }
 const developedZones = ['residential', 'commercial', 'industrial']
 const openStatuses = ['estimate', 'review', 'decision']
 const serviceSources = {
@@ -121,25 +120,27 @@ function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max)
 }
 
-function inBounds(x, y) {
-  return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < SIZE && y < SIZE
+function inBounds(size, x, y) {
+  return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < size && y < size
 }
 
-function indexAt(x, y) {
-  return y * SIZE + x
+function indexAt(size, x, y) {
+  return y * size + x
 }
 
-function coordinates(index) {
-  return [index % SIZE, Math.floor(index / SIZE)]
+function coordinates(size, index) {
+  return [index % size, Math.floor(index / size)]
 }
 
 export function tileAt(city, x, y) {
-  return inBounds(x, y) ? city.tiles[indexAt(x, y)] : undefined
+  const size = citySize(city)
+  return inBounds(size, x, y) ? city.tiles[indexAt(size, x, y)] : undefined
 }
 
 function setTile(city, x, y, type, level = 0, quality) {
-  const original = tileAt(city, x, y)
-  city.tiles[indexAt(x, y)] = {
+  const index = indexAt(citySize(city), x, y)
+  const original = city.tiles[index]
+  city.tiles[index] = {
     type,
     level,
     ...(original.terrain ? { terrain: original.terrain } : {}),
@@ -177,6 +178,7 @@ export function migrateCity(city) {
   }
   return {
     ...city,
+    size: citySize(city),
     scenario: Object.hasOwn(SCENARIOS, city.scenario) ? city.scenario : 'minato',
     departments,
     civic: migrateCivicState(city.civic),
@@ -185,17 +187,20 @@ export function migrateCity(city) {
   }
 }
 
-export function createCity(scenario = 'minato') {
+export function createCity(scenario = 'minato', size = SIZE) {
   if (!Object.hasOwn(SCENARIOS, scenario)) scenario = 'minato'
+  size = normalizeMapSize(size)
+  const offset = mapOffset(size)
   const settings = SCENARIOS[scenario]
   const city = {
     scenario,
+    size,
     month: 0,
     funds: settings.funds ?? 24800,
     tax: 9,
     approval: settings.approval ?? 72,
     population: settings.population ?? 1280,
-    tiles: createScenarioTiles(scenario),
+    tiles: createScenarioTiles(scenario, size),
     projects: [],
     departments: defaultDepartments(),
     civic: createCivicState(),
@@ -214,8 +219,8 @@ export function createCity(scenario = 'minato') {
     const { capacity } = getMetrics(city)
     city.population = Math.round(capacity * 0.83)
   }
-  createProject(city, 'civicpark', 6, 9)
-  createProject(city, 'clinic', 9, 5)
+  createProject(city, 'civicpark', 6 + offset, 9 + offset)
+  createProject(city, 'clinic', 9 + offset, 5 + offset)
   city.logs = []
   const briefing = city.projects.length === 2 ? '市民公園と地域診療所の見積書が届いています。' : ''
   log(city, `新年度の市政が始まりました。${briefing}`, 'city')
@@ -224,38 +229,38 @@ export function createCity(scenario = 'minato') {
 }
 
 function roadNetwork(city) {
-  const visited = new Set()
-  const queue = []
+  const size = citySize(city)
+  const hall = cityHall(size)
+  const length = size * size
+  const visited = new Uint8Array(length)
+  const access = new Uint8Array(length)
+  const queue = new Uint16Array(length)
+  let tail = 0
   for (const [dx, dy] of neighbors) {
-    const x = hall.x + dx
-    const y = hall.y + dy
-    if (tileAt(city, x, y)?.type === 'road') {
-      const index = indexAt(x, y)
-      visited.add(index)
-      queue.push(index)
-    }
+    const index = indexAt(size, hall.x + dx, hall.y + dy)
+    if (city.tiles[index]?.type !== 'road') continue
+    visited[index] = 1
+    queue[tail++] = index
   }
-  for (let i = 0; i < queue.length; i += 1) {
-    const [x, y] = coordinates(queue[i])
+  for (let head = 0; head < tail; head += 1) {
+    const [x, y] = coordinates(size, queue[head])
     for (const [dx, dy] of neighbors) {
       const tx = x + dx
       const ty = y + dy
-      if (tileAt(city, tx, ty)?.type !== 'road') continue
-      const index = indexAt(tx, ty)
-      if (visited.has(index)) continue
-      visited.add(index)
-      queue.push(index)
+      if (!inBounds(size, tx, ty)) continue
+      const index = indexAt(size, tx, ty)
+      access[index] = 1
+      if (visited[index] || city.tiles[index]?.type !== 'road') continue
+      visited[index] = 1
+      queue[tail++] = index
     }
   }
-  return visited
+  return { size, access }
 }
 
 function hasAccess(network, x, y) {
-  return neighbors.some(([dx, dy]) => {
-    const tx = x + dx
-    const ty = y + dy
-    return inBounds(tx, ty) && network.has(indexAt(tx, ty))
-  })
+  const { size, access } = network
+  return inBounds(size, x, y) && Boolean(access[indexAt(size, x, y)])
 }
 
 function departmentBoost(city, department, step) {
@@ -303,7 +308,7 @@ const serviceDepartments = {
 
 function pollutionMitigation(city, network) {
   const treatmentQuality = city.tiles.reduce((quality, tile, index) => {
-    if (tile.type !== 'wastewater' || !hasAccess(network, ...coordinates(index))) return quality
+    if (tile.type !== 'wastewater' || !network.access[index]) return quality
     return quality + (tile.quality ?? 100)
   }, 0)
   return Math.min(0.8, (city.departments.environment - 1) * 0.09 + treatmentQuality * 0.0035)
@@ -312,9 +317,10 @@ function pollutionMitigation(city, network) {
 function serviceSourcesFor(city, network, mitigation = pollutionMitigation(city, network)) {
   const sources = []
   city.tiles.forEach((tile, index) => {
-    const [x, y] = coordinates(index)
     const service = serviceSources[tile.type]
-    if (tile.type !== 'cityhall' && !hasAccess(network, x, y)) return
+    if (!service && tile.type !== 'resource') return
+    if (tile.type !== 'cityhall' && !network.access[index]) return
+    const [x, y] = coordinates(network.size, index)
     if (service) {
       const department = serviceDepartments[tile.type]
       const staffing = department ? departmentBoost(city, department, 0.1) : 1
@@ -334,29 +340,52 @@ function serviceSourcesFor(city, network, mitigation = pollutionMitigation(city,
   return sources
 }
 
-function serviceScore(city, x, y, sources) {
+function serviceContribution(source, distance) {
+  const coverageAtDistance = Math.max(0, 1 - distance / source.radius) * source.multiplier
+  return source.strength * coverageAtDistance
+}
+
+function coverageGrid(city, size, sources) {
+  const coverage = new Float64Array(size * size)
+  for (const source of sources) {
+    const firstY = Math.max(0, source.y - source.radius + 1)
+    const lastY = Math.min(size - 1, source.y + source.radius - 1)
+    for (let y = firstY; y <= lastY; y += 1) {
+      const vertical = Math.abs(y - source.y)
+      const width = source.radius - vertical - 1
+      const firstX = Math.max(0, source.x - width)
+      const lastX = Math.min(size - 1, source.x + width)
+      for (let x = firstX; x <= lastX; x += 1) {
+        const distance = vertical + Math.abs(x - source.x)
+        coverage[indexAt(size, x, y)] += serviceContribution(source, distance)
+      }
+    }
+  }
   const office = 31 + city.departments.health * 4
-  const coverage = sources.reduce((total, source) => {
-    const distance = Math.abs(x - source.x) + Math.abs(y - source.y)
-    const coverageAtDistance = Math.max(0, 1 - distance / source.radius) * source.multiplier
-    return total + source.strength * coverageAtDistance
-  }, 0)
-  return clamp(Math.round(office + coverage), 0, 100)
+  for (let index = 0; index < coverage.length; index += 1) {
+    coverage[index] = clamp(Math.round(office + coverage[index]), 0, 100)
+  }
+  return coverage
 }
 
 export function serviceAt(city, x, y) {
-  if (!inBounds(x, y)) return 0
+  if (!inBounds(citySize(city), x, y)) return 0
   const network = roadNetwork(city)
-  return serviceScore(city, x, y, serviceSourcesFor(city, network))
+  const sources = serviceSourcesFor(city, network)
+  const coverage = sources.reduce((total, source) => {
+    const distance = Math.abs(x - source.x) + Math.abs(y - source.y)
+    return total + serviceContribution(source, distance)
+  }, 0)
+  const office = 31 + city.departments.health * 4
+  return clamp(Math.round(office + coverage), 0, 100)
 }
 
 export function serviceCoverage(city) {
   const network = roadNetwork(city)
-  const sources = serviceSourcesFor(city, network)
-  return city.tiles.map((_, index) => serviceScore(city, ...coordinates(index), sources))
+  return Array.from(coverageGrid(city, network.size, serviceSourcesFor(city, network)))
 }
 
-function activeTileCounts(city, network, sources) {
+function activeTileCounts(city, network, coverage) {
   const counts = {
     residential: [], commercial: [], industrial: [],
     serviceTotal: 0, industrialExposure: 0, capacity: 0,
@@ -368,7 +397,6 @@ function activeTileCounts(city, network, sources) {
     resources: {}, resourceIncome: 0, resourceJobs: 0, resourceSites: 0,
   }
   city.tiles.forEach((tile, index) => {
-    const [x, y] = coordinates(index)
     const { type, level, resource } = tile
     const operation = type === 'resource' ? RESOURCE_OPERATIONS[resource] : undefined
     if (type === 'road') {
@@ -381,11 +409,12 @@ function activeTileCounts(city, network, sources) {
       counts.infrastructure += Math.round(PROJECTS[type].upkeep * maintenanceFactor)
     }
     if (operation) counts.infrastructure += operation.upkeep
-    if (!hasAccess(network, x, y)) return
+    if (!network.access[index]) return
     if (developedZones.includes(type)) counts[type].push(index)
     if (type === 'residential') {
+      const [x, y] = coordinates(network.size, index)
       counts.capacity += 61 + level * 19
-      counts.serviceTotal += serviceScore(city, x, y, sources)
+      counts.serviceTotal += coverage[index]
       if (neighbors.some(([dx, dy]) => tileAt(city, x + dx, y + dy)?.type === 'industrial')) {
         counts.industrialExposure += 1
       }
@@ -421,7 +450,8 @@ function citySnapshot(city) {
   const network = roadNetwork(city)
   const environmentalMitigation = pollutionMitigation(city, network)
   const sources = serviceSourcesFor(city, network, environmentalMitigation)
-  const counts = activeTileCounts(city, network, sources)
+  const coverage = coverageGrid(city, network.size, sources)
+  const counts = activeTileCounts(city, network, coverage)
   const { population, approval, departments, tax, publicity } = city
   const benefits = departmentBenefits(city)
   const localJobs = counts.commercialJobs + counts.industrialJobs + counts.resourceJobs
@@ -469,7 +499,7 @@ function citySnapshot(city) {
   }
   return {
     counts,
-    sources,
+    coverage,
     network,
     metrics: {
       income, expenses, balance: income - expenses, capacity: counts.capacity, jobs, service, demand, payroll,
@@ -859,14 +889,14 @@ function processEvents(city, counts, metrics) {
   return eventIncome
 }
 
-function developZones(city, counts, sources, { demand, developmentCapacity }) {
+function developZones(city, counts, coverage, { demand, developmentCapacity }) {
   for (const type of developedZones) {
     if (demand[type] < 25) continue
     const candidates = counts[type].filter(index => city.tiles[index].level < 3)
     candidates.sort((a, b) => {
       const level = city.tiles[a].level - city.tiles[b].level
       if (level !== 0) return level
-      return serviceScore(city, ...coordinates(b), sources) - serviceScore(city, ...coordinates(a), sources)
+      return coverage[b] - coverage[a]
     })
     const developmentSlots = developmentCapacity + Number(demand[type] >= 80)
     for (const index of candidates.slice(0, developmentSlots)) city.tiles[index].level += 1
@@ -892,7 +922,7 @@ function seasonalRepair(city, counts, preparedness) {
 }
 
 export function advanceMonth(city) {
-  const { metrics, counts, sources, network } = citySnapshot(city)
+  const { metrics, counts, coverage, network } = citySnapshot(city)
   city.month += 1
   const serviceApproval = 39 + metrics.service * 0.56
   const employmentApproval = clamp((metrics.jobs - city.population * 0.56) * 0.035, -20, 9)
@@ -916,7 +946,7 @@ export function advanceMonth(city) {
   city.approval = clamp(city.approval + civicChanges.approvalDelta, 0, 100)
   for (const entry of civicChanges.logs) log(city, entry.text, entry.kind)
   city.lastPopulationChange = city.population - populationBefore
-  developZones(city, counts, sources, metrics)
+  developZones(city, counts, coverage, metrics)
   city.lastBalance = metrics.balance + eventIncome - repairs
   city.funds += city.lastBalance
   recordEconomyMonth(city, getMetrics(city), {

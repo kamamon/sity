@@ -50,16 +50,31 @@
           <div class="dashboard-grid">
             <section class="card map-card" aria-labelledby="map-heading">
               <div class="card-heading">
-                <div class="card-title"><span class="heading-icon" data-icon="map"></span><div><h2 id="map-heading">都市マップ</h2><p>区画を選択して詳細を表示</p></div></div>
+                <div class="card-title"><span class="heading-icon" data-icon="map"></span><div><h2 id="map-heading">都市マップ</h2><p id="map-size-label"></p></div></div>
                 <label class="map-layer"><span data-icon="layers"></span><select id="map-overlay" aria-label="地図の表示レイヤー"><option value="normal">標準表示</option><option value="zones">用途地域</option><option value="services">公共サービス</option><option value="resources" id="resources-option">地域資源</option></select></label>
               </div>
               <div class="map-viewport">
                 <canvas id="city-map" tabindex="0" aria-label="都市マップ。矢印キーで区画を移動、Enterで選択。"></canvas>
                 <div class="map-north" aria-hidden="true"><strong>N</strong><span>▲</span></div>
-                <div class="map-controls" aria-label="地図のズーム">
-                  <button type="button" data-action="zoom-in" aria-label="拡大" data-icon="plus"></button>
-                  <button type="button" data-action="zoom-out" aria-label="縮小" data-icon="minus"></button>
-                  <button type="button" data-action="zoom-reset" aria-label="表示をリセット" data-icon="focus"></button>
+                <button type="button" class="map-coordinates button secondary" data-action="coordinates"><span data-icon="pin"></span> 座標</button>
+                <div class="map-controls" role="group" aria-label="地図の表示">
+                  <button type="button" data-action="zoom-in" aria-label="拡大" title="拡大" data-icon="plus"></button>
+                  <button type="button" data-action="zoom-out" aria-label="縮小" title="縮小" data-icon="minus"></button>
+                  <button type="button" data-action="zoom-reset" aria-label="市役所周辺へ戻る" title="市役所周辺へ戻る" data-icon="focus"></button>
+                  <button type="button" data-action="map-fit" aria-label="街全体を表示" title="街全体を表示" data-icon="map"></button>
+                </div>
+                <div class="tile-navigation" id="tile-navigation" role="group" aria-label="選択区画を微調整" hidden>
+                  <div class="tile-navigation-label">
+                    <span id="selected-label"></span>
+                    <button type="button" class="tile-zoom-label" data-action="zoom-tile" aria-label="選択区画を拡大" title="選択区画を拡大">拡大</button>
+                    <button type="button" data-action="clear-selection" aria-label="選択を解除" title="選択を解除" data-icon="x"></button>
+                  </div>
+                  <div class="tile-nudges">
+                    <button type="button" data-action="nudge" data-dx="-1" data-dy="0" aria-label="左上に1マス" title="左上に1マス">↖</button>
+                    <button type="button" data-action="nudge" data-dx="0" data-dy="-1" aria-label="右上に1マス" title="右上に1マス">↗</button>
+                    <button type="button" data-action="nudge" data-dx="0" data-dy="1" aria-label="左下に1マス" title="左下に1マス">↙</button>
+                    <button type="button" data-action="nudge" data-dx="1" data-dy="0" aria-label="右下に1マス" title="右下に1マス">↘</button>
+                  </div>
                 </div>
               </div>
               <div class="map-play-controls">
@@ -70,7 +85,7 @@
                 <div class="legend" id="map-legend-resources" hidden></div>
                 <div id="map-tools" class="map-tools"></div>
                 <div id="tile-detail" class="tile-detail" aria-live="polite"></div>
-                <p class="map-touch-tip">ドラッグで移動・2本指で拡大縮小</p>
+                <p class="map-touch-tip">タップで選択。矢印で1マスずつ調整できます。</p>
               </div>
             </section>
             <div class="dashboard-side">

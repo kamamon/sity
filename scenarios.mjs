@@ -1,4 +1,26 @@
 export const SIZE = 18
+export const MAP_SIZES = Object.freeze([18, 24, 32, 40, 48, 64])
+
+export function normalizeMapSize(size) {
+  return MAP_SIZES.includes(size) ? size : SIZE
+}
+
+export function citySize(city) {
+  const tileCount = city?.tiles?.length
+  if (MAP_SIZES.includes(city?.size) && (tileCount === undefined || city.size * city.size === tileCount)) {
+    return city.size
+  }
+  return normalizeMapSize(Math.sqrt(tileCount ?? 0))
+}
+
+export function mapOffset(size) {
+  return (normalizeMapSize(size) - SIZE) / 2
+}
+
+export function cityHall(size) {
+  const offset = mapOffset(size)
+  return { x: 7 + offset, y: 8 + offset }
+}
 
 export const RESOURCES = {
   harbor: {
@@ -220,8 +242,7 @@ const minatoOutskirts = {
   park: [[16, 5]],
 }
 
-export function createScenarioTiles(id = 'minato') {
-  const scenario = Object.hasOwn(SCENARIOS, id) ? id : 'minato'
+function createCoreTiles(scenario) {
   const profile = terrainProfiles[scenario]
   const isLegacy = scenario === 'minato'
   const tiles = Array.from({ length: SIZE * SIZE }, (_, index) => {
@@ -263,6 +284,167 @@ export function createScenarioTiles(id = 'minato') {
     })
   }
 
-  place(7, 8, 'cityhall', 1)
+  const hall = cityHall(SIZE)
+  place(hall.x, hall.y, 'cityhall', 1)
+  return tiles
+}
+
+function streamAt(x, bend, column, width) {
+  const sways = (distance) => Math.round(2 * Math.sin(distance / 5) + distance / 9)
+  const current = column + sways(bend)
+  const adjacent = column + sways(bend - Math.sign(bend))
+  return x >= Math.min(current, adjacent) && x < Math.max(current, adjacent) + width
+}
+
+function terrain(water, landscape) {
+  if (water) return { type: 'water', terrain: 'water', level: 0 }
+  return { type: 'grass', level: 0, ...(landscape ? { landscape } : {}) }
+}
+
+const surroundingTerrain = {
+  minato(x, y, row, bend) {
+    return terrain(streamAt(x, bend, river[row], 2 + Number(y % 5 === 0)), x < -3 || x > 20 ? 'woods' : null)
+  },
+  harbor(x, y, row, bend) {
+    const shore = bayShore[row] + Math.round(3 * Math.sin(bend / 5) - Math.abs(bend) / 8)
+    return terrain(x >= shore, x >= shore - 2 ? 'beach' : x < 1 ? 'woods' : null)
+  },
+  mining(x, y, row, bend) {
+    const rockLine = 12 + Math.round(2 * Math.sin(y / 6))
+    return terrain(streamAt(x, bend, mountainCreek[row], 1), x >= rockLine ? 'rock' : x < 2 ? 'woods' : null)
+  },
+  tourism(x, y, row, bend) {
+    const shore = coast[row] - Math.round(bend * 0.28 - 2 * Math.sin(bend / 7))
+    const inlet = y >= 16 && x >= -4 - Math.floor(bend / 4) && x <= 2 - Math.floor(bend / 3)
+    return terrain(x >= shore || inlet, x >= shore - 2 ? 'beach' : x < -3 ? 'woods' : null)
+  },
+  farmland(x, y, row, bend) {
+    return terrain(streamAt(x, bend, canal[row], 1), 'field')
+  },
+  lake(x, y, row, bend, offset) {
+    const spread = 2 + offset * 0.65
+    const radius = ((x - 17 - spread / 2.5) / spread) ** 2 + ((y - 9) / (5 + offset * 0.4)) ** 2
+    return terrain(x >= 18 && radius <= 1, 'woods')
+  },
+  logistics(x, y, row, bend, offset) {
+    const reservoir = ((x + 0.5) / (2 + offset / 3)) ** 2 + ((y - 1) / (5 + offset / 4)) ** 2 <= 1
+    const drainage = y > 17 && streamAt(x, bend, 16, 2)
+    return terrain(reservoir || drainage, x <= 2 ? 'field' : null)
+  },
+  heritage(x, y, row, bend, offset) {
+    const pond = x < 0 && ((x + 2 + offset / 5) / (2 + offset / 5)) ** 2 + ((y - 12) / (2 + offset / 4)) ** 2 <= 1
+    return terrain(pond, 'woods')
+  },
+}
+
+const eastRoads = {
+  minato: [16, 7],
+  mining: [12, 10],
+  farmland: [13, 7],
+  logistics: [15, 7],
+  heritage: [11, 7],
+}
+
+function extendRoads(tiles, size, offset, scenario) {
+  const reach = Math.min(offset, 3 + Math.round(offset / 4))
+  const corridors = [
+    [2, 7, -reach, 7],
+    [10, 2, 10, -reach],
+    [3, 14, 3, SIZE - 1 + reach],
+  ]
+  if (eastRoads[scenario]) {
+    const [x, y] = eastRoads[scenario]
+    corridors.push([x, y, SIZE - 1 + reach, y])
+  }
+  for (const [startX, startY, endX, endY] of corridors) {
+    const step = Math.sign(endX - startX) + Math.sign(endY - startY) * size
+    const origin = (startY + offset) * size + startX + offset
+    const length = Math.abs(endX - startX) + Math.abs(endY - startY)
+    for (let distance = 1; distance <= length; distance++) {
+      const index = origin + distance * step
+      const tile = tiles[index]
+      if (tile.type === 'road') continue
+      if (tile.resource || (tile.type !== 'grass' && tile.type !== 'water')) break
+      tiles[index] = { ...tile, type: 'road' }
+    }
+  }
+}
+
+const resourceHabitat = {
+  harbor: (tile, shore) => shore,
+  ore: (tile) => tile.landscape === 'rock',
+  scenic: (tile, shore) => shore || tile.landscape === 'beach',
+  fertile: (tile) => tile.landscape === 'field',
+  freshwater: (tile, shore) => shore,
+  junction: (tile, shore, roadside) => roadside,
+  heritage: (tile) => tile.landscape === 'woods',
+}
+
+function insideCore(x, y) {
+  return x >= 0 && x < SIZE && y >= 0 && y < SIZE
+}
+
+function regionalParcels(tiles, size, offset, resource) {
+  const existing = []
+  const candidates = []
+  const distance = (first, second) => Math.abs(first.x - second.x) + Math.abs(first.y - second.y)
+  const habitat = resourceHabitat[resource]
+  for (let index = 0; index < tiles.length; index++) {
+    const tile = tiles[index]
+    const x = index % size
+    const y = Math.floor(index / size)
+    if (tile.resource === resource) existing.push({ x, y })
+    if (tile.type !== 'grass' || insideCore(x - offset, y - offset)) continue
+    const adjacent = [y > 0 && tiles[index - size], x < size - 1 && tiles[index + 1],
+      y < size - 1 && tiles[index + size], x > 0 && tiles[index - 1]]
+    const shore = adjacent.some((neighbor) => neighbor.terrain === 'water')
+    const roadside = adjacent.some((neighbor) => neighbor.type === 'road')
+    if (adjacent.some((neighbor) => neighbor.type === 'grass' || neighbor.type === 'road') &&
+      habitat(tile, shore, roadside)) {
+      candidates.push({ x, y, index, roadside, distance: Infinity })
+    }
+  }
+  for (const candidate of candidates) {
+    for (const parcel of existing) candidate.distance = Math.min(candidate.distance, distance(candidate, parcel))
+  }
+  const count = Math.floor((size - SIZE) / 3)
+  // Start with a roadside site when possible, then spread opportunities across the new land.
+  for (let i = 0; i < count; i++) {
+    let best
+    let score = -Infinity
+    for (const candidate of candidates) {
+      if (candidate.distance < 3) continue
+      const value = candidate.distance + (candidate.roadside ? (i === 0 ? size * 2 : 1) : 0)
+      if (value > score) {
+        best = candidate
+        score = value
+      }
+    }
+    if (!best) break
+    tiles[best.index].resource = resource
+    for (const candidate of candidates) {
+      candidate.distance = Math.min(candidate.distance, distance(candidate, best))
+    }
+  }
+}
+
+export function createScenarioTiles(id = 'minato', requestedSize = SIZE) {
+  const scenario = Object.hasOwn(SCENARIOS, id) ? id : 'minato'
+  const size = normalizeMapSize(requestedSize)
+  const core = createCoreTiles(scenario)
+  if (size === SIZE) return core
+
+  const offset = mapOffset(size)
+  const createTerrain = surroundingTerrain[scenario]
+  const tiles = Array.from({ length: size * size }, (_, index) => {
+    const x = index % size - offset
+    const y = Math.floor(index / size) - offset
+    if (insideCore(x, y)) return core[y * SIZE + x]
+    const row = Math.min(SIZE - 1, Math.max(0, y))
+    return createTerrain(x, y, row, y - row, offset)
+  })
+  extendRoads(tiles, size, offset, scenario)
+  const resource = SCENARIOS[scenario].resource
+  if (resource) regionalParcels(tiles, size, offset, resource)
   return tiles
 }

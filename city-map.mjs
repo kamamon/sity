@@ -1,14 +1,15 @@
-import { SIZE, serviceCoverage } from './simulation.mjs'
-import { RESOURCES } from './scenarios.mjs'
+import { serviceCoverage } from './simulation.mjs'
+import { RESOURCES, SIZE, cityHall, citySize } from './scenarios.mjs'
 
 const HALF_WIDTH = 23
 const HALF_HEIGHT = 11.5
-const MAP_WIDTH = SIZE * HALF_WIDTH * 2
-const MAP_HEIGHT = SIZE * HALF_HEIGHT * 2
-const MAP_MIDPOINT = MAP_HEIGHT / 2
+const TILE_WIDTH = HALF_WIDTH * 2
+const TILE_HEIGHT = HALF_HEIGHT * 2
+const TARGET_SCALE = 64 / TILE_WIDTH
 
 const GRASS = ['#a9bd91', '#adbf96', '#a6ba8d', '#b1c39b', '#a4b88b', '#b4c69c']
 const WATER = ['#6da9aa', '#72acad', '#70abad', '#75b0af', '#6da6a6', '#76adae']
+const LAND_OVERVIEW = { rock: '#a3a28a', beach: '#d7ca9e', field: '#b3ab78', woods: '#8ea789' }
 const LANDSCAPES = {
   harbor: {
     grass: ['#abc197', '#a7bc93', '#a3b894', '#b2c69d'],
@@ -186,16 +187,16 @@ function tree(ctx, x, y, seed, size = 1) {
   dot(ctx, x - .035, y + .02, radius * .56, radius * .43, leaves[2], height * 1.05)
 }
 
-function roadConnections(city, x, y) {
-  const isRoad = (col, row) => col >= 0 && col < SIZE && row >= 0 && row < SIZE && city.tiles[row * SIZE + col]?.type === 'road'
+function roadConnections(tiles, size, x, y) {
+  const isRoad = (col, row) => col >= 0 && col < size && row >= 0 && row < size && tiles[row * size + col]?.type === 'road'
   return {
     north: isRoad(x, y - 1), south: isRoad(x, y + 1),
     west: isRoad(x - 1, y), east: isRoad(x + 1, y),
   }
 }
 
-function road(ctx, city, x, y, isBridge) {
-  const { north, south, west, east } = roadConnections(city, x, y)
+function road(ctx, tiles, size, x, y, isBridge) {
+  const { north, south, west, east } = roadConnections(tiles, size, x, y)
   const vertical = north || south
   const horizontal = west || east || !vertical
   const connections = Number(north) + Number(south) + Number(west) + Number(east)
@@ -244,9 +245,9 @@ function road(ctx, city, x, y, isBridge) {
   }
 }
 
-function drawWater(ctx, city, x, y, saltwater) {
+function drawWater(ctx, tiles, size, x, y, saltwater) {
   const isWater = (col, row) => {
-    const tile = col >= 0 && col < SIZE && row >= 0 && row < SIZE ? city.tiles[row * SIZE + col] : null
+    const tile = col >= 0 && col < size && row >= 0 && row < size ? tiles[row * size + col] : null
     return !tile || tile.type === 'water' || tile.terrain === 'water'
   }
   const shore = saltwater ? '#c7d6b4' : '#bad1b1'
@@ -495,10 +496,10 @@ function landFeatures(ctx, tile, x, y) {
   }
 }
 
-function port(ctx, city, x, y, developed, hits) {
+function port(ctx, tiles, size, x, y, developed, hits) {
   flat(ctx, .07, .07, .86, .86, '#b9b8a0', 0, '#d1ccb2')
-  const water = (xx, yy) => xx >= 0 && yy >= 0 && xx < SIZE && yy < SIZE
-    && city.tiles[yy * SIZE + xx]?.terrain === 'water'
+  const water = (xx, yy) => xx >= 0 && yy >= 0 && xx < size && yy < size
+    && tiles[yy * size + xx]?.terrain === 'water'
   const east = water(x + 1, y)
   const west = water(x - 1, y)
   const north = water(x, y - 1)
@@ -580,11 +581,11 @@ function shrine(ctx, developed, hits) {
   box(ctx, .27, .67, .5, .119, 9.5, 2.2, vermilion, hits)
 }
 
-function resourceAsset(ctx, city, tile, x, y, hits) {
+function resourceAsset(ctx, tiles, size, tile, x, y, hits) {
   const developed = tile.type === 'resource'
   switch (tile.resource) {
     case 'harbor':
-      port(ctx, city, x, y, developed, hits)
+      port(ctx, tiles, size, x, y, developed, hits)
       break
     case 'ore':
       mine(ctx, developed, hits)
@@ -608,9 +609,9 @@ function resourceAsset(ctx, city, tile, x, y, hits) {
   }
 }
 
-function assetAt(ctx, city, tile, x, y, hits) {
+function assetAt(ctx, tiles, size, tile, x, y, hits) {
   if (tile.resource && (tile.type === 'grass' || tile.type === 'resource')) {
-    resourceAsset(ctx, city, tile, x, y, hits)
+    resourceAsset(ctx, tiles, size, tile, x, y, hits)
     return
   }
   const seed = hash(x, y, 4)
@@ -623,6 +624,17 @@ function assetAt(ctx, city, tile, x, y, hits) {
     publicBuilding(ctx, tile.type, hits)
   }
   if (tile.type === 'grass') landFeatures(ctx, tile, x, y)
+}
+
+function overviewAsset(ctx, tile, hits) {
+  if (tile.type === 'park' || tile.type === 'civicpark') {
+    flat(ctx, .08, .08, .84, .84, '#829c73')
+    return
+  }
+  const palette = tile.type === 'commercial' ? WALLS.teal
+    : tile.type === 'industrial' ? WALLS.brick : tile.type === 'resource' ? WALLS.blue : WALLS.chalk
+  const height = tile.type === 'commercial' ? 13 + tile.level * 7 : 10
+  box(ctx, .17, .17, .66, .66, 0, height, palette, hits)
 }
 
 function drawConstruction(ctx, hits) {
@@ -647,27 +659,33 @@ function projectMarker(ctx, work, scale, expanded) {
   const { x, y, status } = work
   const { label, symbol, color } = PROJECT_PHASES[status]
   const origin = project(x + .5, y + .51, status === 'construction' ? 26 : 8)
-  const name = expanded ? label : symbol
+  const name = expanded ? label : scale >= .42 ? symbol : ''
+  const radius = name ? 8 : Math.max(2.5, scale * 10)
+  const pin = Math.min(3, radius * .4)
   ctx.save()
   ctx.translate(...origin)
   ctx.scale(1 / scale, 1 / scale)
   ctx.font = '650 10px system-ui, sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  const width = Math.max(16, ctx.measureText(name).width + 10)
+  const width = name ? Math.max(16, ctx.measureText(name).width + 10) : radius * 2
   ctx.fillStyle = color
   ctx.strokeStyle = '#f6edcc'
   ctx.lineWidth = 1
   ctx.beginPath()
-  ctx.roundRect(-width / 2, -8, width, 16, 4)
+  ctx.roundRect(-width / 2, -radius, width, 2 * radius, Math.min(4, radius))
   ctx.fill()
   ctx.stroke()
-  polygon(ctx, [[-2.5, 7.5], [2.5, 7.5], [0, 11]], color)
-  ctx.fillStyle = '#fff8e8'
-  ctx.fillText(name, 0, .4)
+  polygon(ctx, [[-2.5, radius - .5], [2.5, radius - .5], [0, radius + pin]], color)
+  if (name) {
+    ctx.fillStyle = '#fff8e8'
+    ctx.fillText(name, 0, .4)
+  }
   ctx.restore()
   const side = width / (2 * scale)
-  return { x, y, origin, hits: [[[-side, -8 / scale], [side, -8 / scale], [side, 11 / scale], [-side, 11 / scale]]] }
+  const top = -radius / scale
+  const bottom = (radius + pin) / scale
+  return { x, y, origin, hits: [[[-side, top], [side, top], [side, bottom], [-side, bottom]]] }
 }
 
 function hallLabel(ctx, x, y, scale) {
@@ -747,7 +765,8 @@ function resourceOrigin(tile, x, y) {
 
 function resourceMarker(ctx, { resource, x, y, origin }, scale, showName) {
   const color = RESOURCE_BORDERS[resource]
-  const radius = showName ? 9 : 8
+  const radius = showName ? 9 : clamp(18 * scale, 2.5, 8)
+  const pin = Math.min(4, radius * .5)
   let hitWidth = radius
   ctx.save()
   ctx.translate(...origin)
@@ -772,24 +791,25 @@ function resourceMarker(ctx, { resource, x, y, origin }, scale, showName) {
     ctx.fill()
     ctx.stroke()
   }
-  polygon(ctx, [[-2.5, radius - .4], [2.5, radius - .4], [0, radius + 4]], color)
-  resourceSymbol(ctx, resource)
+  const tipWidth = Math.min(2.5, radius * .56)
+  polygon(ctx, [[-tipWidth, radius - .4], [tipWidth, radius - .4], [0, radius + pin]], color)
+  if (radius >= 6) resourceSymbol(ctx, resource)
   ctx.restore()
   return {
     x, y, origin,
     hits: [[[-radius / scale, -radius / scale], [hitWidth / scale, -radius / scale],
-      [hitWidth / scale, (radius + 4) / scale], [-radius / scale, (radius + 4) / scale]]],
+      [hitWidth / scale, (radius + pin) / scale], [-radius / scale, (radius + pin) / scale]]],
   }
 }
 
-function drawResources(ctx, tiles, scale, showOverlay, showLabels) {
+function drawResources(ctx, tiles, size, scale, showOverlay, showLabels) {
   const sites = []
   tiles.forEach((tile, index) => {
     const { resource } = tile
     const color = RESOURCE_BORDERS[resource]
     if (!color) return
-    const x = index % SIZE
-    const y = Math.floor(index / SIZE)
+    const x = index % size
+    const y = Math.floor(index / size)
     sites.push({ resource, x, y, origin: resourceOrigin(tile, x, y) })
     if (showOverlay) flat(ctx, x, y, 1, 1, color + '34', 0, color)
   })
@@ -838,6 +858,24 @@ function fractionalTile(x, y) {
   return [(x / HALF_WIDTH + y / HALF_HEIGHT) / 2, (y / HALF_HEIGHT - x / HALF_WIDTH) / 2]
 }
 
+function visibleParcels(size, left, top, right, bottom) {
+  // Include a tile of side clearance and room above the tallest buildings.
+  const minDepth = Math.max(0, Math.ceil((top - TILE_HEIGHT) / HALF_HEIGHT))
+  const maxDepth = Math.min((size - 1) * 2, Math.floor((bottom + 90) / HALF_HEIGHT))
+  const minDiagonal = (left - TILE_WIDTH) / HALF_WIDTH
+  const maxDiagonal = (right + TILE_WIDTH) / HALF_WIDTH
+  const parcels = []
+  for (let depth = minDepth; depth <= maxDepth; depth++) {
+    const firstX = Math.max(0, depth - size + 1, Math.ceil((minDiagonal + depth) / 2))
+    const lastX = Math.min(depth, size - 1, Math.floor((maxDiagonal + depth) / 2))
+    for (let x = firstX; x <= lastX; x++) {
+      const y = depth - x
+      parcels.push({ x, y, index: y * size + x, origin: project(x, y) })
+    }
+  }
+  return parcels
+}
+
 function pinchGeometry(pointers) {
   const [first, second] = pointers.values()
   if (!second) return null
@@ -855,6 +893,9 @@ export function createMap(canvas, { onSelect }) {
   const isCompactLandscape = window.matchMedia('(orientation: landscape) and (max-height: 580px) and (max-width: 1100px)')
   const hasCoarsePointer = window.matchMedia('(pointer: coarse)')
   let city
+  let size = SIZE
+  let mapWidth = size * TILE_WIDTH
+  let mapHeight = size * TILE_HEIGHT
   let display = {}
   let width = 1
   let height = 1
@@ -865,9 +906,11 @@ export function createMap(canvas, { onSelect }) {
   let fitScale = 1
   let homeScale = 1
   let viewX = 0
-  let viewY = MAP_MIDPOINT
-  let movedCamera = false
+  let viewY = mapHeight / 2
+  let viewMode = 'home'
+  let focusRequest = null
   let zoomFactor = 1
+  let cachedServices = null
   let projectedHits = []
   let resourceHits = []
   let hover = null
@@ -897,20 +940,31 @@ export function createMap(canvas, { onSelect }) {
       backdrop.height = pixelHeight
     }
     const pad = width >= 560 ? 26 : 10
-    fitScale = Math.max(.08, Math.min((width - pad * 2) / MAP_WIDTH, (height - 65) / MAP_HEIGHT))
+    fitScale = Math.max(.03, Math.min((width - pad * 2) / mapWidth, (height - 65) / mapHeight))
     const compactLandscape = isCompactLandscape.matches
     const compactTouch = hasCoarsePointer.matches && width < 580
-    homeScale = Math.max(fitScale, compactLandscape ? 1.18 : compactTouch ? .93 : 0)
-    if (!movedCamera) {
-      if (compactLandscape || compactTouch) {
+    const minimumHomeScale = compactLandscape ? 1.18 : compactTouch ? .93 : size > SIZE ? .86 : 0
+    homeScale = Math.max(fitScale, minimumHomeScale)
+    if (viewMode === 'home') {
+      if (compactLandscape || compactTouch || size > SIZE) {
         const hall = cityCenter()
         const [homeX, homeY] = project(hall.x + .5, hall.y + .5)
         viewX = homeX
         viewY = homeY
       } else {
         viewX = 0
-        viewY = MAP_MIDPOINT - 9 / homeScale
+        viewY = mapHeight / 2 - 9 / homeScale
       }
+    } else if (viewMode === 'fit') {
+      viewX = 0
+      viewY = mapHeight / 2 - 9 / fitScale
+    } else if (focusRequest) {
+      const focus = focusRequest
+      const [x, y] = project(focus.x + .5, focus.y + .5)
+      viewX = x
+      viewY = y
+      zoomFactor = Math.max(scale, focus.zoom ? TARGET_SCALE : fitScale) / homeScale
+      focusRequest = null
     }
     updateCamera()
     return true
@@ -918,7 +972,7 @@ export function createMap(canvas, { onSelect }) {
 
   function cityCenter() {
     const hall = city?.tiles.findIndex(tile => tile.type === 'cityhall') ?? -1
-    return hall < 0 ? { x: 7, y: 8 } : { x: hall % SIZE, y: Math.floor(hall / SIZE) }
+    return hall < 0 ? cityHall(size) : { x: hall % size, y: Math.floor(hall / size) }
   }
 
   function limitScale(next) {
@@ -926,13 +980,14 @@ export function createMap(canvas, { onSelect }) {
   }
 
   function updateCamera() {
-    scale = limitScale(homeScale * zoomFactor)
-    const travelX = Math.max(0, MAP_WIDTH / 2 - (width / 2 - 34) / scale)
-    const travelY = Math.max(14 / scale, MAP_MIDPOINT - (height / 2 - 45) / scale)
+    scale = viewMode === 'fit' ? fitScale : limitScale(homeScale * zoomFactor)
+    const midpoint = mapHeight / 2
+    const travelX = Math.max(0, mapWidth / 2 - (width / 2 - 34) / scale)
+    const travelY = Math.max(14 / scale, midpoint - (height / 2 - 45) / scale)
     viewX = clamp(viewX, -travelX, travelX)
-    viewY = clamp(viewY, MAP_MIDPOINT - travelY, MAP_MIDPOINT + travelY)
+    viewY = clamp(viewY, midpoint - travelY, midpoint + travelY)
     const [col, row] = fractionalTile(viewX, viewY)
-    const [clampedX, clampedY] = project(clamp(col, 0, SIZE), clamp(row, 0, SIZE))
+    const [clampedX, clampedY] = project(clamp(col, 0, size), clamp(row, 0, size))
     viewX = clampedX
     viewY = clampedY
     centerX = width / 2 - viewX * scale
@@ -953,78 +1008,78 @@ export function createMap(canvas, { onSelect }) {
     if (!city) return
     scene.save()
     world(scene)
-    const shadow = [project(0, 0, -13), project(SIZE, 0, -13), project(SIZE, SIZE, -13), project(0, SIZE, -13)]
+    const shadow = [project(0, 0, -13), project(size, 0, -13), project(size, size, -13), project(0, size, -13)]
     scene.save()
     scene.shadowColor = '#3d574140'
     scene.shadowBlur = 18 * scale
     scene.shadowOffsetY = 8 * scale
     polygon(scene, shadow, '#829273')
     scene.restore()
-    const leftSide = [project(0, SIZE), project(SIZE, SIZE), project(SIZE, SIZE, -12), project(0, SIZE, -12)]
-    const rightSide = [project(SIZE, 0), project(SIZE, SIZE), project(SIZE, SIZE, -12), project(SIZE, 0, -12)]
+    const leftSide = [project(0, size), project(size, size), project(size, size, -12), project(0, size, -12)]
+    const rightSide = [project(size, 0), project(size, size), project(size, size, -12), project(size, 0, -12)]
     polygon(scene, leftSide, '#778b65')
     polygon(scene, rightSide, '#6c825e')
     const works = city.projects?.filter(work => Object.hasOwn(PROJECT_PHASES, work.status)) ?? []
-    const projectTiles = new Map(works.map(work => [work.y * SIZE + work.x, work]))
+    const projectTiles = new Map(works.map(work => [work.y * size + work.x, work]))
     const tint = display.overlay === 'zones'
     const showResources = display.overlay === 'resources'
-    const services = display.overlay === 'services' ? serviceCoverage(city) : null
-    const showGrid = display.tool !== 'inspect'
+    const services = display.overlay === 'services' ? (cachedServices ??= serviceCoverage(city)) : null
+    const detailed = scale >= .42
+    const showGrid = detailed && display.tool !== 'inspect'
+    const saltwater = city.scenario === 'harbor' || city.scenario === 'tourism'
+    const { tiles } = city
+    const parcels = visibleParcels(size, -centerX / scale, -centerY / scale, (width - centerX) / scale, (height - centerY) / scale)
 
-    for (let y = 0; y < SIZE; y++) {
-      for (let x = 0; x < SIZE; x++) {
-        const index = y * SIZE + x
-        const tile = city.tiles[index]
-        if (!tile) continue
-        const isWater = tile.type === 'water' || tile.terrain === 'water'
-        const ground = isWater ? landscape?.water ?? WATER : landscape?.grass ?? GRASS
-        scene.save()
-        scene.translate(...project(x, y))
-        flat(scene, 0, 0, 1, 1, pick(ground, hash(x, y)))
-        if (isWater) drawWater(scene, city, x, y, city.scenario === 'harbor' || city.scenario === 'tourism')
-        if (tile.type === 'road') road(scene, city, x, y, isWater)
-        if (tint && ZONE_COLORS[tile.type]) flat(scene, .02, .02, .96, .96, ZONE_COLORS[tile.type] + 'a6')
-        if (services && !isWater && tile.type !== 'road') {
-          const coverage = services[index]
-          const shade = coverage >= 55 ? '#36886496' : coverage >= 43 ? '#d6b7549c' : '#ad795f83'
-          flat(scene, .02, .02, .96, .96, shade)
-        }
-        if (showGrid && !isWater && tile.type !== 'road') flat(scene, 0, 0, 1, 1, null, 0, '#687d5950')
-        scene.restore()
+    for (const { x, y, index, origin } of parcels) {
+      const tile = tiles[index]
+      if (!tile) continue
+      const isWater = tile.type === 'water' || tile.terrain === 'water'
+      const colors = isWater ? landscape?.water ?? WATER : landscape?.grass ?? GRASS
+      const terrainTint = !detailed && !isWater && LAND_OVERVIEW[tile.landscape]
+      scene.save()
+      scene.translate(...origin)
+      flat(scene, 0, 0, 1, 1, terrainTint || pick(colors, hash(x, y)))
+      if (isWater && detailed) drawWater(scene, tiles, size, x, y, saltwater)
+      if (tile.type === 'road') road(scene, tiles, size, x, y, isWater)
+      if (tint && ZONE_COLORS[tile.type]) flat(scene, .02, .02, .96, .96, ZONE_COLORS[tile.type] + 'a6')
+      if (services && !isWater && tile.type !== 'road') {
+        const coverage = services[index]
+        const shade = coverage >= 55 ? '#36886496' : coverage >= 43 ? '#d6b7549c' : '#ad795f83'
+        flat(scene, .02, .02, .96, .96, shade)
       }
+      if (showGrid && !isWater && tile.type !== 'road') flat(scene, 0, 0, 1, 1, null, 0, '#687d5950')
+      scene.restore()
     }
 
-    for (let depth = 0; depth <= (SIZE - 1) * 2; depth++) {
-      for (let x = Math.max(0, depth - SIZE + 1); x <= Math.min(depth, SIZE - 1); x++) {
-        const y = depth - x
-        const index = y * SIZE + x
-        const tile = city.tiles[index]
-        if (!tile) continue
-        const work = projectTiles.get(index)
-        const origin = project(x, y)
-        const hits = []
-        scene.save()
-        scene.translate(...origin)
-        if (work?.status === 'construction') {
-          drawConstruction(scene, hits)
-        } else if (work) {
-          reservedParcel(scene, PROJECT_PHASES[work.status])
-        } else if (tile.type !== 'water' && tile.type !== 'road') {
-          if (tile.type !== 'grass' && tile.type !== 'park' && tile.type !== 'civicpark') {
-            flat(scene, .28, .06, .68, .88, '#283e342a')
-          }
-          assetAt(scene, city, tile, x, y, hits)
+    for (const { x, y, index, origin } of parcels) {
+      const tile = tiles[index]
+      if (!tile) continue
+      const work = projectTiles.get(index)
+      if (!work && (tile.type === 'water' || tile.type === 'road' || !detailed && tile.type === 'grass')) continue
+      const hits = []
+      scene.save()
+      scene.translate(...origin)
+      if (work?.status === 'construction') {
+        drawConstruction(scene, hits)
+      } else if (work) {
+        reservedParcel(scene, PROJECT_PHASES[work.status])
+      } else if (detailed) {
+        if (tile.type !== 'grass' && tile.type !== 'park' && tile.type !== 'civicpark') {
+          flat(scene, .28, .06, .68, .88, '#283e342a')
         }
-        if (tint && ZONE_COLORS[tile.type]) flat(scene, .04, .77, .17, .17, ZONE_COLORS[tile.type], 0, '#f2efda')
-        scene.restore()
-        if (hits.length) projectedHits.push({ x, y, origin, hits })
+        assetAt(scene, tiles, size, tile, x, y, hits)
+      } else {
+        overviewAsset(scene, tile, hits)
       }
+      if (detailed && tint && ZONE_COLORS[tile.type]) flat(scene, .04, .77, .17, .17, ZONE_COLORS[tile.type], 0, '#f2efda')
+      scene.restore()
+      if (hits.length) projectedHits.push({ x, y, origin, hits })
     }
     if (width > 450 && display.tool === 'inspect') {
       const hall = city.tiles.findIndex(tile => tile.type === 'cityhall')
-      if (hall !== -1) hallLabel(scene, hall % SIZE, Math.floor(hall / SIZE), scale)
+      if (hall !== -1) hallLabel(scene, hall % size, Math.floor(hall / size), scale)
     }
-    resourceHits = drawResources(scene, city.tiles, scale, showResources, showResources && width >= 620 && scale >= .65)
+    resourceHits = drawResources(scene, tiles, size, scale, showResources, showResources && width >= 620 && scale >= .65)
     if (display.tool === 'inspect' && !showResources) {
       let selectedWork
       for (const work of works) {
@@ -1054,8 +1109,13 @@ export function createMap(canvas, { onSelect }) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.save()
     world(ctx)
+    outline(display.selected, null, '#395342a0', 3.7)
     outline(display.selected, '#f5e39d55', '#f9edb3', 2)
     if (!sameTile(hover, display.selected)) outline(hover, '#ffffff34', '#f8f6dc', 1.4)
+    if (tapStart?.input === 'touch') {
+      outline(tapStart.tile, null, '#fbf7dc', 4)
+      outline(tapStart.tile, '#f5e39d63', '#284b38', 2.1)
+    }
     outline(cursor, null, '#fbf7dc', 4.3)
     outline(cursor, '#f8f6dc3d', '#284b38', 2.4)
     ctx.restore()
@@ -1071,6 +1131,10 @@ export function createMap(canvas, { onSelect }) {
     return { x: event.clientX - rect.left, y: event.clientY - rect.top }
   }
 
+  function validParcel(x, y) {
+    return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < size && y < size
+  }
+
   function tileFromPoint(point) {
     const sx = (point.x - centerX) / scale
     const sy = (point.y - centerY) / scale
@@ -1083,12 +1147,14 @@ export function createMap(canvas, { onSelect }) {
       }
     }
     const [x, y] = fractionalTile(sx, sy).map(Math.floor)
-    return x >= 0 && y >= 0 && x < SIZE && y < SIZE ? { x, y } : null
+    return validParcel(x, y) ? { x, y } : null
   }
 
   function pan(dx, dy) {
     if (!dx && !dy) return
-    movedCamera = true
+    tapStart = null
+    zoomFactor = scale / homeScale
+    viewMode = 'custom'
     viewX -= dx / scale
     viewY -= dy / scale
     updateCamera()
@@ -1096,11 +1162,12 @@ export function createMap(canvas, { onSelect }) {
   }
 
   function zoomAt(factor, from, to = from) {
+    tapStart = null
     const anchorX = (from.x - centerX) / scale
     const anchorY = (from.y - centerY) / scale
     const next = limitScale(scale * factor)
     zoomFactor = next / homeScale
-    movedCamera = true
+    viewMode = 'custom'
     viewX = anchorX + (width / 2 - to.x) / next
     viewY = anchorY + (height / 2 - to.y) / next
     updateCamera()
@@ -1117,7 +1184,7 @@ export function createMap(canvas, { onSelect }) {
     if (event.button !== 0 || pointers.has(event.pointerId)) return
     const point = { ...pointerPosition(event), input: event.pointerType || 'mouse' }
     if (pointers.size && (point.input !== 'touch' || [...pointers.values()].some(pointer => pointer.input !== 'touch'))) return
-    tapStart = pointers.size ? null : point
+    tapStart = city && !pointers.size ? { ...point, tile: tileFromPoint(point) } : null
     pointers.set(event.pointerId, point)
     cursor = null
     hover = null
@@ -1155,12 +1222,12 @@ export function createMap(canvas, { onSelect }) {
     const start = tapStart
     tapStart = null
     setPointerCursor()
-    if (allowTap && city && start && !pointers.size) {
+    if (start) requestDraw()
+    if (allowTap && city && start?.tile && !pointers.size) {
       const end = pointerPosition(event)
       const slop = start.input === 'touch' ? 9 : 5
       if (Math.hypot(end.x - start.x, end.y - start.y) < slop) {
-        const tile = tileFromPoint(start)
-        if (tile) onSelect(tile.x, tile.y, { input: start.input })
+        onSelect(start.tile.x, start.tile.y, { input: start.input, needsZoom: TILE_WIDTH * scale < 44 })
       }
     }
   }
@@ -1179,8 +1246,8 @@ export function createMap(canvas, { onSelect }) {
     if (arrows[event.key]) {
       const [dx, dy] = arrows[event.key]
       cursor = {
-        x: Math.max(0, Math.min(SIZE - 1, cursor.x + dx)),
-        y: Math.max(0, Math.min(SIZE - 1, cursor.y + dy)),
+        x: clamp(cursor.x + dx, 0, size - 1),
+        y: clamp(cursor.y + dy, 0, size - 1),
       }
       revealCursor()
     } else {
@@ -1211,17 +1278,49 @@ export function createMap(canvas, { onSelect }) {
 
   return {
     render(nextCity, options = {}) {
+      const nextSize = citySize(nextCity)
+      if (nextCity !== city || nextSize !== size) {
+        hover = null
+        cursor = null
+        tapStart = null
+        pointers.clear()
+      }
+      if (nextSize !== size) {
+        size = nextSize
+        mapWidth = size * TILE_WIDTH
+        mapHeight = size * TILE_HEIGHT
+        viewMode = 'home'
+        zoomFactor = 1
+        focusRequest = null
+      }
       city = nextCity
       display = { tool: 'inspect', overlay: 'normal', ...options }
+      if (!validParcel(display.selected?.x, display.selected?.y)) display.selected = null
+      cachedServices = null
       setPointerCursor()
       requestDraw(true)
     },
     zoom(delta) {
       zoomAt(1.18 ** delta, { x: width / 2, y: height / 2 })
     },
+    focusTile(x, y, { zoom = false } = {}) {
+      if (!validParcel(x, y)) return
+      tapStart = null
+      viewMode = 'custom'
+      focusRequest = { x, y, zoom }
+      requestDraw(true)
+    },
+    fitView() {
+      tapStart = null
+      viewMode = 'fit'
+      focusRequest = null
+      requestDraw(true)
+    },
     resetView() {
+      tapStart = null
       zoomFactor = 1
-      movedCamera = false
+      viewMode = 'home'
+      focusRequest = null
       requestDraw(true)
     },
     pan,
